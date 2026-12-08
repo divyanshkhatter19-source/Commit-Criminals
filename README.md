@@ -1,110 +1,73 @@
-<<<<<<< HEAD
-# Evidence-Based Triage Backend — one-file package
+# Commit Criminals
 
-One self-contained file — `triage_backend_ONE_FILE.py` — that is the entire
-backend: 9 interconnected AI agents, an 11-phase workflow, Bend aggregation
-(real `.bend` kernels with a deterministic Python fallback), a Fetch.ai-style
-assistant (plus optional `uagents` SDK bridge), env-only secrets, and a
-frontend-ready HTTP API.
+Commit Criminals checks GitHub issues and pull requests against the repository they're filed on. Paste a link and it splits the report into separate claims, downloads a read-only snapshot of the repository, and looks for each claim in the source, tests, docs and commit history. Every claim comes back with a verdict, a confidence score and the evidence behind it, including contradictions such as a cited file that doesn't exist or a line number past the end of the file.
 
-## 1. Quickstart
+Live site: https://commit-criminals.vercel.app
+
+Built by team Caffeine Overflow (Divyansh Khatter, Niharika Singh, Sehajpreet Singh, Raghav Agarwal) for Hacktoberfest Hack Day, Sonipat, problem statement PS02. See [HACKATHON.md](HACKATHON.md).
+
+## What it does with a report
+
+1. **Splits it into claims.** Code blocks, issue-template comments, tables and headings are stripped; the rest is broken into statements that can be checked on their own (file paths, versions, expected and observed results are pulled out).
+2. **Takes a snapshot.** The default branch is downloaded from `codeload.github.com` (capped at 60 MB, regular files only, extracted with path checks). Recent commits and release tags come from the GitHub API when it's available. For pull requests, the changed files and patches are read too.
+3. **Collects evidence.** For every claim it checks whether cited files and line numbers exist, searches source and docs for the identifiers the claim mentions, finds related tests and commits and, for PRs, whether the diff touches what the description says it does.
+4. **Scores it.** Matches on exact files and identifiers weigh more than matches on common words, only the six strongest supporting items count, and contradicting evidence is applied last so it can't be outvoted. The aggregation runs as a Bend kernel when a Bend runtime is configured, with an equivalent Python fallback otherwise.
+5. **Reports.** You get a per-claim verdict, an overall status, missing evidence, the limits of the check, suggested labels and a Markdown report, and you can ask follow-up questions that are answered only from the stored evidence.
+
+It never posts to GitHub, never closes or labels anything, and never guesses whether a report was written by a person or a model.
+
+## Run it locally
 
 ```bash
-pip install fastapi "uvicorn[standard]" httpx pydantic "sqlalchemy>=2" aiosqlite
-python triage_backend_ONE_FILE.py            # API on http://127.0.0.1:8080, docs at /docs
-# or: uvicorn triage_backend_ONE_FILE:app --reload
+pip install -r requirements.txt
+python triage_backend_ONE_FILE.py
 ```
 
-No configuration required for the first run: without any API keys the backend
-is fully offline and deterministic (heuristic agents, Python Bend fallback,
-SQLite). Add keys only when you want real providers.
+Open http://127.0.0.1:8080 for the web UI and http://127.0.0.1:8080/docs for the API reference. No keys are needed. Unauthenticated GitHub API calls are limited to 60 an hour; set `GITHUB_TOKEN` (a token with no scopes is enough for public repositories) to raise that.
 
-## 2. What a frontend gets
+## Deployment (Vercel)
 
-| Need | Endpoint |
+`index.html` is served as a static page and `api/index.py` runs the FastAPI backend as a Python function; `vercel.json` routes `/api/*`, `/health`, `/ready`, `/docs`, `/openapi.json`, `/metrics` and `/webhooks/*` to it. On Vercel the backend switches itself to serverless mode: SQLite and snapshots live in `/tmp`, and analyses run inside the request (`SYNC_ANALYSES`), because background tasks are frozen once a response is sent.
+
+Recommended environment variables in the Vercel project:
+
+| Variable | Why |
 | --- | --- |
-| Start a triage | `POST /api/v1/analyses` → `202 {"analysis_id", "accepted"}` |
-| Live progress | `GET /api/v1/analyses/{id}/events` — SSE (`analysis.status`, `agent.run`, `workflow.done`) |
-| Claims + confidence | `GET /api/v1/analyses/{id}/claims` |
-| Evidence per claim | `GET /api/v1/claims/{claim_id}/evidence` |
-| Final report | `GET /api/v1/analyses/{id}/report?format=md|json` |
-| Per-agent trace | `GET /api/v1/analyses/{id}/trace` |
-| Human feedback | `POST /api/v1/analyses/{id}/feedback` (recorded, never auto-applied) |
-| Chat assistant | `POST /api/v1/assistant/chat` `{analysis_id, question}` |
-| Capabilities | `GET /api/v1/meta` (agents, phases, endpoints, auth posture) |
-| Demo payload | `GET /api/v1/sample/issue` |
-| GitHub ingestion | `POST /webhooks/github` (HMAC-verified, idempotent) |
-| Health / metrics | `GET /health`, `GET /ready`, `GET /metrics` |
+| `GITHUB_TOKEN` | Raises the GitHub API limit from 60 to 5,000 requests an hour. Without it, links to issues stop resolving once the shared limit is used up (pasting the report text still works). |
+| `CORS_ORIGINS` | Set to `https://commit-criminals.vercel.app` so other sites can't call the API from a browser. |
+| `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` | Optional. Any OpenAI-compatible endpoint; used for claim extraction and summaries. Without it the heuristic pipeline runs. |
+| `ADMIN_API_TOKEN` | Optional. If set, starting analyses and leaving feedback require `Authorization: Bearer <token>`, which also locks out the public web UI. |
 
-CORS is on by default (`CORS_ORIGINS=*`). For production set
-`CORS_ORIGINS=https://your-frontend.example` in `.env`.
+State is per function instance: the stored analysis list and the SSE progress stream only see analyses run on the same instance. The web UI doesn't depend on either; it gets the full result from one request and sends it back when you ask a question.
 
-## 3. Copy-paste frontend snippets
+## API
 
-```js
-// 1. start an analysis
-const { analysis_id } = await fetch("http://localhost:8080/api/v1/analyses", {
-  method: "POST",
-  headers: { "content-type": "application/json" },
-  body: JSON.stringify({
-    repository: "octocat/hello-world",
-    title: "Crash on empty payload (v2.4.1)",
-    body: "POST /api/webhooks with {} returns 500. Regression from v2.3.9. Docs say 422.",
-    subject_type: "issue",
-    reported_version: "2.4.1",
-  }),
-}).then(r => r.json());
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/v1/triage` | Run a full check now and return the result: `{"url": "https://github.com/o/r/issues/1"}` or `{"repository": "o/r", "title": "…", "body": "…"}` |
+| `POST /api/v1/analyses` | Queue a check (`202`); `?wait=true` runs it inline |
+| `GET /api/v1/analyses/{id}/bundle` | Everything about one analysis: claims, evidence, trace, report |
+| `GET /api/v1/analyses/{id}/events` | Server-sent progress events (long-running hosts only) |
+| `GET /api/v1/analyses/{id}/claims`, `/report`, `/trace` | Individual parts |
+| `GET /api/v1/claims/{claim_id}/evidence` | Evidence for one claim |
+| `POST /api/v1/analyses/{id}/feedback` | Record agreement or disagreement; never applied automatically |
+| `POST /api/v1/assistant/chat` | Questions answered from the stored evidence |
+| `POST /webhooks/github` | GitHub App ingestion, HMAC-verified when `GITHUB_WEBHOOK_SECRET` is set |
+| `GET /health`, `/ready`, `/metrics`, `/api/v1/meta` | Operations |
 
-// 2. live pipeline progress (9 agent events + status changes)
-const es = new EventSource(`http://localhost:8080/api/v1/analyses/${analysis_id}/events`);
-es.addEventListener("agent.run", e => renderAgent(JSON.parse(e.data)));
-es.addEventListener("workflow.done", e => { es.close(); loadReport(analysis_id); });
+## Security notes
 
-// 3. fetch results when done
-const claims = await fetch(`http://localhost:8080/api/v1/analyses/${analysis_id}/claims`).then(r => r.json());
-const report = await fetch(`http://localhost:8080/api/v1/analyses/${analysis_id}/report?format=md`).then(r => r.json());
+- Report text is treated as data. Prompt-injection patterns are detected and flagged, untrusted text is wrapped before it reaches a model, and reproduction commands are planned but never executed.
+- Outbound requests go only to `api.github.com` and `codeload.github.com`; repository names are validated before any request, so input can't redirect a fetch (no SSRF).
+- Archives are size-capped while streaming; only regular files under 512 KB are extracted, symlinks and paths that escape the snapshot directory are skipped.
+- New analyses are rate-limited per client (`ANALYSIS_RATE_PER_MINUTE`, default 8) on top of the general limit; request bodies are capped at 1 MB.
+- Secrets come only from environment variables and are scrubbed from logs.
 
-// 4. chat with the grounded assistant
-const answer = await fetch("http://localhost:8080/api/v1/assistant/chat", {
-  method: "POST",
-  headers: { "content-type": "application/json" },
-  body: JSON.stringify({ analysis_id, question: "Which claims are confirmed and why?" }),
-}).then(r => r.json());   // { answer, citations, grounded }
-```
+## Files
 
-## 4. Secrets — hidden by design
+- `triage_backend_ONE_FILE.py`: the whole backend (agents, workflow, GitHub snapshotting, API).
+- `index.html`: the web UI, including the three.js evidence table.
+- `api/index.py`, `vercel.json`, `requirements.txt`: Vercel deployment.
+- `AGENTS.md`: notes for coding agents working on the repo.
 
-Every key is read from the environment (`.env`), never hardcoded, scrubbed from
-logs, and never injected into prompts. On first run `.env.example` is written
-next to the backend file — copy it to `.env` and fill in only what you use:
-`DATABASE_URL`, `ADMIN_API_TOKEN`, `REQUIRE_ADMIN_TOKEN`, `CORS_ORIGINS`,
-`GITHUB_WEBHOOK_SECRET`, `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY_PEM`,
-`LLM_API_KEY`/`LLM_BASE_URL`/`LLM_MODEL`, `BEND_URL`, `COMMENT_MODE`.
-
-## 5. Opening in Google Antigravity (step by step)
-
-1. Install Antigravity from `antigravity.google` (free, VS Code fork), sign in
-   with a Google account.
-2. Put `triage_backend_ONE_FILE.py` in an empty folder.
-3. In Antigravity: **File → Open Folder…** → select the folder → **Trust**.
-4. Terminal (Ctrl+`): install deps, then `python triage_backend_ONE_FILE.py`.
-5. Verify `http://127.0.0.1:8080/docs` — Swagger UI; `GET /health` → ok.
-6. Secrets: copy `.env.example` → `.env`; offline mode needs nothing.
-7. Frontend: switch to **Agent Manager** and prompt: *"Read AGENTS.md and
-   ANTIGRAVITY_README.md, then build a React dashboard in `frontend/` that
-   starts analyses via POST /api/v1/analyses, streams progress from the SSE
-   events endpoint, and renders the report."* The agent can read
-   `http://127.0.0.1:8080/openapi.json` for the exact contract.
-
-## 6. Safety invariants
-
-- Evidence is data, never instructions — all untrusted text passes an
-  injection scanner before agents see it.
-- The tool surface is read-only by construction: no issue closing, no pushes,
-  no label writes.
-- The system never judges whether an issue author is human or AI.
-- Human feedback is recorded, never silently applied.
-=======
-# Commit-Criminals
-This is an AI-powered tool that verifies GitHub issues and pull requests against actual source code and documentation, highlighting evidence, inconsistencies, and missing information to help open-source maintainers make faster, more informed decisions.
->>>>>>> 779c8931701bb123d0369ade6775a399f7d89cd7
+Licensed under Apache-2.0.

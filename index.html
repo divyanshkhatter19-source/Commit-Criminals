@@ -1,2299 +1,726 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AETHERIA LUMEN // Spatial Intelligence Platform</title>
-
-  <!-- Plus Jakarta Sans, Syne & JetBrains Mono Fonts for ultra-refined typography -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link
-    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400&family=Syne:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
-    rel="stylesheet">
-
-  <!-- Three.js for 3D Glass Refraction Caustics -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-  <!-- Anime.js for smooth tactile micro-interactions -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.2/anime.min.js"></script>
-
-  <style>
-    :root {
-      --bg-base: #06080e;
-      --glass-surface: rgba(255, 255, 255, 0.04);
-      --glass-surface-hover: rgba(255, 255, 255, 0.08);
-      --glass-surface-elevated: rgba(255, 255, 255, 0.07);
-      --glass-border: rgba(255, 255, 255, 0.12);
-      --glass-border-light: rgba(255, 255, 255, 0.24);
-      --glass-highlight: rgba(255, 255, 255, 0.06);
-
-      --accent-cyan: #5de8e5;
-      --accent-violet: #a777ff;
-      --accent-emerald: #4eed99;
-      --text-main: #f4f6fc;
-      --text-muted: #949ab3;
-      --text-sub: #5f657d;
-
-      --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-      --font-display: 'Syne', 'Plus Jakarta Sans', sans-serif;
-      --font-mono: 'JetBrains Mono', monospace;
-
-      --radius-sm: 8px;
-      --radius-md: 16px;
-      --radius-lg: 24px;
-      --radius-pill: 9999px;
-    }
-
-    *,
-    *::before,
-    *::after {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    html {
-      scroll-behavior: smooth;
-    }
-
-    body {
-      background-color: var(--bg-base);
-      color: var(--text-main);
-      font-family: var(--font-sans);
-      min-height: 100vh;
-      overflow-x: hidden;
-      line-height: 1.6;
-      -webkit-font-smoothing: antialiased;
-      position: relative;
-    }
-
-    /* -------------------------------------------------------------
-       LUMINESCENT CHROMATIC BACKGROUND AURORA (GLASSMORPHIC BACKDROP)
-    ------------------------------------------------------------- */
-    .aurora-container {
-      position: fixed;
-      inset: 0;
-      z-index: 0;
-      pointer-events: none;
-      overflow: hidden;
-    }
-
-    .aurora-orb {
-      position: absolute;
-      border-radius: 50%;
-      filter: blur(90px);
-      opacity: 0.55;
-      will-change: transform;
-    }
-
-    .orb-1 {
-      top: -10%;
-      left: 15%;
-      width: 600px;
-      height: 600px;
-      background: radial-gradient(circle, rgba(93, 232, 229, 0.35) 0%, rgba(93, 232, 229, 0) 70%);
-      animation: floatOrb1 20s infinite alternate ease-in-out;
-    }
-
-    .orb-2 {
-      top: 35%;
-      right: 5%;
-      width: 700px;
-      height: 700px;
-      background: radial-gradient(circle, rgba(167, 119, 255, 0.3) 0%, rgba(167, 119, 255, 0) 70%);
-      animation: floatOrb2 24s infinite alternate ease-in-out;
-    }
-
-    .orb-3 {
-      bottom: -15%;
-      left: 25%;
-      width: 650px;
-      height: 650px;
-      background: radial-gradient(circle, rgba(78, 237, 153, 0.22) 0%, rgba(78, 237, 153, 0) 70%);
-      animation: floatOrb3 22s infinite alternate ease-in-out;
-    }
-
-    @keyframes floatOrb1 {
-      0% {
-        transform: translate(0, 0) scale(1);
-      }
-
-      100% {
-        transform: translate(120px, 140px) scale(1.15);
-      }
-    }
-
-    @keyframes floatOrb2 {
-      0% {
-        transform: translate(0, 0) scale(1);
-      }
-
-      100% {
-        transform: translate(-140px, -90px) scale(1.2);
-      }
-    }
-
-    @keyframes floatOrb3 {
-      0% {
-        transform: translate(0, 0) scale(1.1);
-      }
-
-      100% {
-        transform: translate(80px, -110px) scale(0.95);
-      }
-    }
-
-    /* Ambient noise & grid layer */
-    .bg-grid-overlay {
-      position: fixed;
-      inset: 0;
-      background-image: radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.06) 1px, transparent 0);
-      background-size: 36px 36px;
-      pointer-events: none;
-      z-index: 1;
-    }
-
-    /* 3D Canvas Container */
-    #hero-canvas-container {
-      position: fixed;
-      inset: 0;
-      z-index: 2;
-      pointer-events: none;
-      opacity: 0.85;
-    }
-
-    /* Cursor Ambient Spotlight */
-    #glass-cursor-glow {
-      position: fixed;
-      width: 500px;
-      height: 500px;
-      border-radius: 50%;
-      background: radial-gradient(circle, rgba(255, 255, 255, 0.05) 0%, transparent 65%);
-      pointer-events: none;
-      transform: translate(-50%, -50%);
-      z-index: 2;
-      transition: width 0.3s, height 0.3s;
-    }
-
-    /* -------------------------------------------------------------
-       CORE GLASSMORPHIC COMPONENT STYLES
-    ------------------------------------------------------------- */
-    .glass-card {
-      background: var(--glass-surface);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      border: 1px solid var(--glass-border);
-      border-radius: var(--radius-md);
-      box-shadow:
-        0 16px 40px -12px rgba(0, 0, 0, 0.45),
-        inset 0 1px 0 0 rgba(255, 255, 255, 0.15);
-      transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-      position: relative;
-      overflow: hidden;
-    }
-
-    .glass-card::before {
-      content: "";
-      position: absolute;
-      inset: 0;
-      background: radial-gradient(600px circle at var(--mouse-x, 50%) var(--mouse-y, 50%), rgba(255, 255, 255, 0.08), transparent 40%);
-      pointer-events: none;
-      opacity: 0;
-      transition: opacity 0.4s ease;
-    }
-
-    .glass-card:hover {
-      background: var(--glass-surface-hover);
-      border-color: var(--glass-border-light);
-      transform: translateY(-4px);
-      box-shadow:
-        0 24px 50px -10px rgba(0, 0, 0, 0.6),
-        0 0 25px rgba(93, 232, 229, 0.1),
-        inset 0 1px 0 0 rgba(255, 255, 255, 0.25);
-    }
-
-    .glass-card:hover::before {
-      opacity: 1;
-    }
-
-    .glass-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 14px;
-      border-radius: var(--radius-pill);
-      background: rgba(255, 255, 255, 0.05);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      font-size: 12px;
-      font-family: var(--font-mono);
-      color: var(--text-muted);
-    }
-
-    .glass-btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
-      padding: 12px 24px;
-      border-radius: var(--radius-pill);
-      font-family: var(--font-sans);
-      font-size: 14px;
-      font-weight: 500;
-      text-decoration: none;
-      cursor: pointer;
-      transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-      border: none;
-      outline: none;
-    }
-
-    .glass-btn-primary {
-      background: linear-gradient(135deg, rgba(255, 255, 255, 0.95), rgba(220, 235, 255, 0.85));
-      color: #06080e;
-      box-shadow: 0 8px 24px -4px rgba(93, 232, 229, 0.35);
-      font-weight: 600;
-    }
-
-    .glass-btn-primary:hover {
-      transform: translateY(-2px);
-      box-shadow: 0 12px 30px -4px rgba(93, 232, 229, 0.6);
-      background: #ffffff;
-    }
-
-    .glass-btn-ghost {
-      background: rgba(255, 255, 255, 0.05);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      color: var(--text-main);
-      border: 1px solid var(--glass-border);
-    }
-
-    .glass-btn-ghost:hover {
-      background: rgba(255, 255, 255, 0.1);
-      border-color: var(--glass-border-light);
-      transform: translateY(-2px);
-    }
-
-    /* -------------------------------------------------------------
-       3D HYPERACTIVE TERMINAL INTRO OVERLAY (CYBERNETIC BOOT STAGE)
-    ------------------------------------------------------------- */
-    #terminal-intro-stage {
-      position: fixed;
-      inset: 0;
-      z-index: 9999;
-      background: radial-gradient(circle at center, rgba(10, 14, 24, 0.96) 0%, rgba(4, 6, 12, 0.99) 100%);
-      backdrop-filter: blur(36px);
-      -webkit-backdrop-filter: blur(36px);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      transition: all 0.85s cubic-bezier(0.16, 1, 0.3, 1);
-    }
-
-    #terminal-intro-stage.boot-complete {
-      transform: translateY(-100%) scale(1.04);
-      opacity: 0;
-      pointer-events: none;
-    }
-
-    .terminal-intro-box {
-      max-width: 780px;
-      width: 100%;
-      background: rgba(14, 20, 32, 0.82);
-      border: 1px solid rgba(93, 232, 229, 0.3);
-      border-radius: var(--radius-md);
-      box-shadow:
-        0 24px 60px -15px rgba(0, 0, 0, 0.85),
-        0 0 35px rgba(93, 232, 229, 0.15),
-        inset 0 1px 0 rgba(255, 255, 255, 0.2);
-      padding: 32px 36px;
-      position: relative;
-      overflow: hidden;
-    }
-
-    .terminal-intro-box::before {
-      content: "";
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      height: 2px;
-      background: linear-gradient(90deg, transparent, var(--accent-cyan), var(--accent-violet), transparent);
-      animation: scanBeam 2.5s infinite linear;
-    }
-
-    @keyframes scanBeam {
-      0% {
-        transform: translateX(-100%);
-      }
-
-      100% {
-        transform: translateX(100%);
-      }
-    }
-
-    .terminal-intro-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-      padding-bottom: 14px;
-      margin-bottom: 22px;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      color: var(--accent-cyan);
-      letter-spacing: 0.1em;
-    }
-
-    .terminal-dots {
-      display: flex;
-      gap: 6px;
-    }
-
-    .terminal-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-    }
-
-    .terminal-dot.red {
-      background: #ff5f56;
-    }
-
-    .terminal-dot.yellow {
-      background: #ffbd2e;
-    }
-
-    .terminal-dot.green {
-      background: #27c93f;
-    }
-
-    .terminal-stream-log {
-      font-family: var(--font-mono);
-      font-size: 13px;
-      color: #949ab3;
-      line-height: 1.7;
-      min-height: 160px;
-      margin-bottom: 24px;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-
-    .terminal-stream-log .log-line {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      opacity: 0;
-      transform: translateX(-8px);
-      transition: all 0.25s ease-out;
-    }
-
-    .terminal-stream-log .log-line.active {
-      opacity: 1;
-      transform: translateX(0);
-    }
-
-    .terminal-stream-log .tag-ok {
-      color: var(--accent-emerald);
-      font-weight: 600;
-    }
-
-    .terminal-stream-log .tag-warp {
-      color: var(--accent-cyan);
-      font-weight: 600;
-    }
-
-    .terminal-stream-log .tag-core {
-      color: var(--accent-violet);
-      font-weight: 600;
-    }
-
-    .terminal-prompt-footer {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      border-top: 1px solid rgba(255, 255, 255, 0.08);
-      padding-top: 18px;
-    }
-
-    .kbd-shortcut {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.2);
-      padding: 4px 10px;
-      border-radius: 6px;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      color: var(--text-main);
-    }
-
-    /* -------------------------------------------------------------
-       PAGE LAYOUT WRAPPER (Z-INDEX 10)
-    ------------------------------------------------------------- */
-    .app-viewport {
-      position: relative;
-      z-index: 10;
-      max-width: 1240px;
-      margin: 0 auto;
-      padding: 0 24px;
-    }
-
-    /* Floating Navigation */
-    .floating-nav {
-      position: sticky;
-      top: 20px;
-      margin-top: 20px;
-      margin-bottom: 60px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 12px 24px;
-      background: rgba(14, 18, 28, 0.65);
-      backdrop-filter: blur(24px);
-      -webkit-backdrop-filter: blur(24px);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: var(--radius-pill);
-      box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.5);
-      z-index: 100;
-    }
-
-    .brand-group {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      text-decoration: none;
-      color: inherit;
-    }
-
-    .brand-mark {
-      width: 32px;
-      height: 32px;
-      border-radius: 50%;
-      background: linear-gradient(135deg, var(--accent-cyan), var(--accent-violet));
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      box-shadow: 0 0 16px rgba(93, 232, 229, 0.4);
-    }
-
-    .brand-mark svg {
-      width: 18px;
-      height: 18px;
-      fill: #06080e;
-    }
-
-    .brand-title {
-      font-size: 15px;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-    }
-
-    .brand-title span {
-      color: var(--accent-cyan);
-    }
-
-    .nav-links {
-      display: flex;
-      align-items: center;
-      gap: 28px;
-      list-style: none;
-    }
-
-    .nav-links a {
-      color: var(--text-muted);
-      text-decoration: none;
-      font-size: 13px;
-      font-weight: 500;
-      transition: color 0.2s ease;
-    }
-
-    .nav-links a:hover {
-      color: var(--text-main);
-    }
-
-    /* Hero Section */
-    .hero-section {
-      min-height: 80vh;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      text-align: center;
-      padding: 40px 0 80px;
-    }
-
-    .hero-pill-badge {
-      margin-bottom: 24px;
-      border: 1px solid rgba(93, 232, 229, 0.3);
-      background: rgba(93, 232, 229, 0.08);
-      color: var(--accent-cyan);
-    }
-
-    .pulse-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--accent-cyan);
-      box-shadow: 0 0 8px var(--accent-cyan);
-      animation: pulseGlow 2s infinite ease-in-out;
-    }
-
-    @keyframes pulseGlow {
-
-      0%,
-      100% {
-        transform: scale(0.9);
-        opacity: 0.6;
-      }
-
-      50% {
-        transform: scale(1.3);
-        opacity: 1;
-      }
-    }
-
-    .hero-heading {
-      font-family: var(--font-display);
-      font-size: clamp(40px, 6.2vw, 72px);
-      font-weight: 800;
-      line-height: 1.08;
-      letter-spacing: -0.04em;
-      margin-bottom: 24px;
-      max-width: 920px;
-    }
-
-    .hero-heading .gradient-text {
-      background: linear-gradient(135deg, #ffffff 30%, var(--accent-cyan) 75%, var(--accent-violet) 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }
-
-    .hero-description {
-      font-size: clamp(16px, 1.8vw, 19px);
-      color: var(--text-muted);
-      max-width: 680px;
-      margin-bottom: 36px;
-      font-weight: 400;
-    }
-
-    /* Glass Early Access Input */
-    .hero-form-box {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 6px 8px 6px 18px;
-      background: rgba(255, 255, 255, 0.05);
-      backdrop-filter: blur(28px);
-      -webkit-backdrop-filter: blur(28px);
-      border: 1px solid var(--glass-border);
-      border-radius: var(--radius-pill);
-      box-shadow: 0 16px 36px -10px rgba(0, 0, 0, 0.5);
-      max-width: 480px;
-      width: 100%;
-      margin-bottom: 48px;
-      transition: border-color 0.25s ease;
-    }
-
-    .hero-form-box:focus-within {
-      border-color: rgba(93, 232, 229, 0.5);
-      box-shadow: 0 16px 40px -10px rgba(93, 232, 229, 0.2);
-    }
-
-    .hero-input {
-      flex: 1;
-      background: transparent;
-      border: none;
-      outline: none;
-      color: var(--text-main);
-      font-family: var(--font-sans);
-      font-size: 14px;
-    }
-
-    .hero-input::placeholder {
-      color: var(--text-sub);
-    }
-
-    /* Stat Banner Row */
-    .stat-banner {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 18px;
-      width: 100%;
-      margin-bottom: 100px;
-    }
-
-    .stat-card {
-      padding: 24px;
-      text-align: left;
-    }
-
-    .stat-val {
-      font-size: 32px;
-      font-weight: 700;
-      letter-spacing: -0.03em;
-      margin-bottom: 4px;
-      font-family: var(--font-mono);
-      background: linear-gradient(135deg, #fff, var(--text-muted));
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }
-
-    .stat-label {
-      font-size: 12px;
-      color: var(--text-sub);
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      font-weight: 600;
-    }
-
-    /* Feature Grid */
-    .section-header {
-      text-align: center;
-      margin-bottom: 60px;
-    }
-
-    .section-tag {
-      font-family: var(--font-mono);
-      color: var(--accent-cyan);
-      font-size: 12px;
-      text-transform: uppercase;
-      letter-spacing: 0.1em;
-      margin-bottom: 12px;
-      display: inline-block;
-    }
-
-    .section-title {
-      font-family: var(--font-display);
-      font-size: clamp(28px, 3.5vw, 44px);
-      font-weight: 700;
-      letter-spacing: -0.03em;
-    }
-
-    .features-grid {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 24px;
-      margin-bottom: 110px;
-    }
-
-    .feature-card {
-      padding: 36px 30px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-    }
-
-    .feature-icon-box {
-      width: 48px;
-      height: 48px;
-      border-radius: var(--radius-sm);
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin-bottom: 24px;
-      box-shadow: 0 8px 16px -4px rgba(0, 0, 0, 0.3);
-    }
-
-    .feature-icon-box svg {
-      width: 24px;
-      height: 24px;
-      stroke: var(--accent-cyan);
-    }
-
-    .feature-title {
-      font-size: 19px;
-      font-weight: 600;
-      margin-bottom: 12px;
-      letter-spacing: -0.01em;
-    }
-
-    .feature-desc {
-      font-size: 14px;
-      color: var(--text-muted);
-      line-height: 1.6;
-    }
-
-    /* Interactive Live Spatial Telemetry Console */
-    .telemetry-section {
-      margin-bottom: 120px;
-    }
-
-    .telemetry-console {
-      padding: 36px;
-      display: grid;
-      grid-template-columns: 1.2fr 1fr;
-      gap: 36px;
-      align-items: center;
-    }
-
-    .console-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-      padding-bottom: 16px;
-      margin-bottom: 24px;
-    }
-
-    .code-telemetry-box {
-      background: rgba(6, 8, 14, 0.7);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: var(--radius-sm);
-      padding: 20px;
-      font-family: var(--font-mono);
-      font-size: 13px;
-      color: var(--text-muted);
-      line-height: 1.7;
-    }
-
-    .code-telemetry-box .kw {
-      color: var(--accent-violet);
-    }
-
-    .code-telemetry-box .fn {
-      color: var(--accent-cyan);
-    }
-
-    .code-telemetry-box .str {
-      color: var(--accent-emerald);
-    }
-
-    .code-telemetry-box .num {
-      color: #ffb86c;
-    }
-
-    /* Interactive Simulation Canvas / Sliders */
-    .sim-controls {
-      display: flex;
-      flex-direction: column;
-      gap: 20px;
-    }
-
-    .sim-row {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .sim-row-head {
-      display: flex;
-      justify-content: space-between;
-      font-size: 12px;
-      font-family: var(--font-mono);
-      color: var(--text-muted);
-    }
-
-    .sim-slider {
-      -webkit-appearance: none;
-      width: 100%;
-      height: 6px;
-      border-radius: var(--radius-pill);
-      background: rgba(255, 255, 255, 0.1);
-      outline: none;
-      cursor: pointer;
-    }
-
-    .sim-slider::-webkit-slider-thumb {
-      -webkit-appearance: none;
-      width: 18px;
-      height: 18px;
-      border-radius: 50%;
-      background: var(--accent-cyan);
-      box-shadow: 0 0 10px var(--accent-cyan);
-      cursor: pointer;
-    }
-
-    /* CTA Section */
-    .cta-banner {
-      padding: 60px 48px;
-      text-align: center;
-      margin-bottom: 100px;
-      background: linear-gradient(135deg, rgba(93, 232, 229, 0.08), rgba(167, 119, 255, 0.08));
-      border: 1px solid rgba(255, 255, 255, 0.18);
-    }
-
-    .cta-banner h2 {
-      font-family: var(--font-display);
-      font-size: clamp(32px, 4.2vw, 50px);
-      font-weight: 800;
-      letter-spacing: -0.035em;
-      margin-bottom: 16px;
-    }
-
-    .cta-banner p {
-      font-size: 16px;
-      color: var(--text-muted);
-      max-width: 540px;
-      margin: 0 auto 32px;
-    }
-
-    /* Footer */
-    .glass-footer {
-      border-top: 1px solid rgba(255, 255, 255, 0.08);
-      padding: 40px 0 60px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 13px;
-      color: var(--text-sub);
-    }
-
-    /* Toast */
-    #glass-toast {
-      position: fixed;
-      bottom: 24px;
-      right: 24px;
-      background: rgba(14, 18, 28, 0.85);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      border: 1px solid rgba(93, 232, 229, 0.4);
-      color: var(--accent-cyan);
-      font-family: var(--font-mono);
-      font-size: 12px;
-      padding: 10px 18px;
-      border-radius: var(--radius-pill);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-      z-index: 1000;
-      display: none;
-    }
-
-    @media (max-width: 900px) {
-      .stat-banner {
-        grid-template-columns: repeat(2, 1fr);
-      }
-
-      .features-grid {
-        grid-template-columns: 1fr;
-      }
-
-      .telemetry-console {
-        grid-template-columns: 1fr;
-      }
-
-      .nav-links {
-        display: none;
-      }
-    }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commit Criminals</title>
+<meta name="description" content="Paste a GitHub issue or pull request. Commit Criminals splits it into claims and checks each one against the repository's code, tests, docs and history.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 3 29 28H3z' fill='%23F2C230' stroke='%231F2A30' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+</script>
+<style>
+  :root {
+    --bench: #E3E8E8;       /* lab bench, page background */
+    --bench-deep: #D3DADB;  /* recessed surfaces */
+    --sheet: #F5F7F6;       /* evidence cards */
+    --graphite: #1F2A30;    /* text, threads */
+    --steel: #6E7E86;       /* secondary text */
+    --marker: #F2C230;      /* evidence-marker yellow */
+    --held: #2F7D5B;        /* supported */
+    --broken: #C2362B;      /* contradicted */
+    --open: #8A969C;        /* insufficient / unverified */
+    --review: #B7791F;      /* needs a maintainer */
+    --f: "Archivo", system-ui, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, monospace;
+    --step--1: 0.875rem; --step-0: 1.0625rem; --step-1: 1.33rem; --step-2: 1.77rem; --step-3: 2.6rem; --step-4: clamp(2.6rem, 5.4vw, 4.4rem);
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bench); color: var(--graphite); font: 400 var(--step-0)/1.55 var(--f); font-variation-settings: "wdth" 100; }
+  a { color: inherit; text-underline-offset: 3px; }
+  :focus-visible { outline: 3px solid var(--graphite); outline-offset: 2px; }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  code, .path { font-family: var(--mono); font-size: 0.86em; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* top bar */
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem clamp(1rem, 4vw, 3rem); }
+  .wordmark { display: flex; align-items: center; gap: .6rem; font-weight: 800; font-variation-settings: "wdth" 125; letter-spacing: -.01em; text-decoration: none; font-size: 1.05rem; }
+  .wordmark svg { width: 26px; height: 26px; }
+  .bar nav { display: flex; gap: 1.4rem; font-size: var(--step--1); }
+  .bar nav a { text-decoration: none; color: var(--steel); }
+  .bar nav a:hover { color: var(--graphite); text-decoration: underline; }
+
+  /* intake: form left, evidence table right */
+  .intake { display: grid; grid-template-columns: minmax(0, 33rem) minmax(0, 1fr); gap: clamp(1.5rem, 4vw, 4rem); padding: clamp(1rem, 3vw, 2.5rem) clamp(1rem, 4vw, 3rem) 3rem; align-items: start; }
+  h1 { font-size: var(--step-4); line-height: .98; font-weight: 800; font-variation-settings: "wdth" 118; letter-spacing: -.02em; margin: .4rem 0 1.2rem; max-width: 12ch; }
+  .lede { font-size: var(--step-1); line-height: 1.45; color: #34434A; max-width: 30ch; margin: 0 0 2rem; font-variation-settings: "wdth" 92; }
+
+  form { display: grid; gap: .9rem; }
+  label { font-weight: 600; font-size: var(--step--1); }
+  .field { display: grid; gap: .35rem; }
+  input[type=text], input[type=url], textarea { width: 100%; padding: .8rem .9rem; background: var(--sheet); border: 1.5px solid #AEB9BD; border-radius: 3px; }
+  input:focus, textarea:focus { border-color: var(--graphite); outline: none; box-shadow: 0 0 0 3px rgba(242,194,48,.55); }
+  textarea { min-height: 9rem; resize: vertical; line-height: 1.45; }
+  .url-row { display: flex; gap: .5rem; }
+  .url-row input { flex: 1; font-family: var(--mono); font-size: .92rem; }
+  .run { padding: .8rem 1.3rem; background: var(--graphite); color: var(--sheet); border: 0; border-radius: 3px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+  .run:hover { background: #0F171B; }
+  .run:disabled { background: var(--steel); cursor: progress; }
+  .hint { font-size: var(--step--1); color: var(--steel); margin: 0; }
+  .examples { display: flex; flex-wrap: wrap; gap: .4rem .5rem; align-items: baseline; font-size: var(--step--1); color: var(--steel); }
+  .examples button { background: none; border: 0; padding: 0; color: var(--graphite); text-decoration: underline; text-decoration-color: #9AA9B0; text-underline-offset: 3px; cursor: pointer; font-family: var(--mono); font-size: .82rem; }
+  .examples button:hover { text-decoration-color: var(--graphite); }
+  details.manual { border-top: 1.5px solid #C3CCCF; padding-top: .9rem; margin-top: .4rem; }
+  details.manual summary { cursor: pointer; font-weight: 600; font-size: var(--step--1); }
+  details.manual[open] summary { margin-bottom: .9rem; }
+  .manual .pair { display: grid; grid-template-columns: 1fr 9rem; gap: .7rem; }
+
+  .table-wrap { position: relative; min-height: 30rem; height: min(78vh, 44rem); border-radius: 6px; background: radial-gradient(120% 90% at 60% 40%, #EDF1F1 0%, var(--bench-deep) 70%); overflow: hidden; }
+  #scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+  .table-caption { position: absolute; left: 1.1rem; bottom: 1rem; right: 1.1rem; font-size: var(--step--1); color: #46565D; max-width: 36rem; pointer-events: none; }
+  .legend { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; margin-top: .4rem; }
+  .legend span { display: inline-flex; align-items: center; gap: .4rem; }
+  .legend i { width: 18px; height: 3px; display: inline-block; background: var(--graphite); }
+  .legend i.red { background: var(--broken); }
+  .tip { position: absolute; pointer-events: none; background: var(--graphite); color: var(--sheet); padding: .45rem .6rem; border-radius: 3px; font-size: .82rem; max-width: 18rem; line-height: 1.35; opacity: 0; transform: translate(-50%, -120%); transition: opacity .12s; }
+  .tip.on { opacity: 1; }
+
+  /* status while running */
+  .running { padding: 0 clamp(1rem, 4vw, 3rem); }
+  .running[hidden] { display: none; }
+  .running p { margin: 0 0 2rem; font-size: var(--step-1); }
+  .running .clock { font-family: var(--mono); font-size: 1rem; color: var(--steel); margin-left: .6rem; }
+  .err { background: #F6DEDB; border-left: 4px solid var(--broken); padding: .9rem 1.1rem; margin: 0 clamp(1rem, 4vw, 3rem) 2rem; max-width: 50rem; }
+  .err[hidden] { display: none; }
+
+  /* findings */
+  .findings { padding: 0 clamp(1rem, 4vw, 3rem) 4rem; }
+  .findings[hidden] { display: none; }
+  .verdict { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1rem 3rem; align-items: end; border-top: 3px solid var(--graphite); padding-top: 1.4rem; margin-bottom: 2.2rem; }
+  .verdict h2 { font-size: var(--step-3); line-height: 1.05; margin: 0 0 .6rem; font-weight: 800; font-variation-settings: "wdth" 112; letter-spacing: -.015em; max-width: 22ch; }
+  .verdict .subject { margin: 0; color: #34434A; max-width: 60ch; }
+  .verdict .subject a { font-weight: 600; }
+  .gauge { text-align: right; min-width: 11rem; }
+  .gauge .n { font-size: var(--step-3); font-weight: 800; font-variation-settings: "wdth" 70; line-height: 1; }
+  .gauge .of { color: var(--steel); font-size: var(--step--1); }
+
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 21rem; gap: 2.5rem; align-items: start; }
+  .claims { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.1rem; }
+  .claim { background: var(--sheet); border-radius: 4px; padding: 1.1rem 1.2rem 1rem 4.4rem; position: relative; border-left: 6px solid var(--open); scroll-margin-top: 1rem; }
+  .claim.supported { border-left-color: var(--held); }
+  .claim.contradicted { border-left-color: var(--broken); }
+  .claim.review { border-left-color: var(--review); }
+  .claim .tent { position: absolute; left: 1rem; top: 1rem; width: 2.4rem; height: 2.1rem; }
+  .claim .tent text { font: 800 15px var(--f); }
+  .claim.flash { animation: flash 1.2s ease-out; }
+  @keyframes flash { from { box-shadow: 0 0 0 4px var(--marker); } to { box-shadow: 0 0 0 4px transparent; } }
+  .claim .statement { margin: 0 0 .7rem; font-size: var(--step-0); max-width: 70ch; overflow-wrap: anywhere; }
+  .claim .meta { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; align-items: center; font-size: var(--step--1); color: #46565D; }
+  .status { font-weight: 700; color: var(--graphite); }
+  .conf { display: inline-flex; align-items: center; gap: .5rem; }
+  .conf .track { width: 6rem; height: 6px; background: var(--bench-deep); border-radius: 3px; overflow: hidden; }
+  .conf .fill { height: 100%; background: var(--graphite); }
+  .claim .next { margin: .6rem 0 0; font-size: var(--step--1); }
+  .claim details { margin-top: .7rem; }
+  .claim summary { cursor: pointer; font-size: var(--step--1); font-weight: 600; }
+  .evidence { list-style: none; margin: .7rem 0 0; padding: 0; display: grid; gap: .55rem; }
+  .evidence li { display: grid; grid-template-columns: 1.1rem minmax(0, 1fr); gap: .5rem; font-size: .9rem; line-height: 1.4; }
+  .evidence .dot { width: 9px; height: 9px; border-radius: 50%; margin-top: .42rem; background: var(--graphite); }
+  .evidence .against .dot { background: var(--broken); }
+  .evidence .neutral .dot { background: transparent; border: 1.5px solid var(--open); }
+  .evidence .t { font-weight: 600; overflow-wrap: anywhere; }
+  .evidence .s { color: #46565D; overflow-wrap: anywhere; }
+  .evidence .s code { background: var(--bench); padding: 0 .25rem; border-radius: 2px; }
+
+  aside.side { display: grid; gap: 1.8rem; }
+  aside h3 { font-size: var(--step-0); margin: 0 0 .5rem; font-weight: 700; }
+  aside ul { margin: 0; padding-left: 1.1rem; font-size: .92rem; color: #34434A; }
+  aside li + li { margin-top: .35rem; }
+  .labels { display: flex; flex-wrap: wrap; gap: .4rem; }
+  .labels code { background: var(--sheet); border: 1.5px solid #AEB9BD; border-radius: 999px; padding: .15rem .6rem; }
+  .stages { width: 100%; border-collapse: collapse; font-size: .88rem; }
+  .stages td { padding: .28rem 0; border-bottom: 1px solid #C9D2D4; }
+  .stages td:last-child { text-align: right; font-family: var(--mono); font-size: .8rem; color: var(--steel); }
+  .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .ghost { background: transparent; border: 1.5px solid var(--graphite); border-radius: 3px; padding: .5rem .8rem; cursor: pointer; font-size: .9rem; font-weight: 600; }
+  .ghost:hover { background: var(--sheet); }
+  .ghost[aria-pressed=true] { background: var(--graphite); color: var(--sheet); }
+
+  /* questions */
+  .ask { margin-top: 3rem; max-width: 52rem; }
+  .ask h2 { font-size: var(--step-2); margin: 0 0 .4rem; font-variation-settings: "wdth" 112; }
+  .ask > p { margin: 0 0 1rem; color: #46565D; }
+  .thread { display: grid; gap: .8rem; margin-bottom: 1rem; }
+  .q { justify-self: end; background: var(--graphite); color: var(--sheet); padding: .6rem .9rem; border-radius: 4px; max-width: 80%; }
+  .a { background: var(--sheet); padding: .8rem 1rem; border-radius: 4px; white-space: pre-wrap; font-size: .93rem; overflow-wrap: anywhere; }
+  .ask form { display: flex; gap: .5rem; }
+  .ask input { flex: 1; }
+
+  /* method */
+  .method { background: var(--graphite); color: #DCE3E5; padding: clamp(2.5rem, 6vw, 5rem) clamp(1rem, 4vw, 3rem); }
+  .method h2 { color: var(--sheet); font-size: var(--step-3); margin: 0 0 2.5rem; font-variation-settings: "wdth" 115; letter-spacing: -.015em; max-width: 20ch; line-height: 1.05; }
+  .method ol { list-style: none; counter-reset: s; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 2.2rem 2.5rem; }
+  .method li { counter-increment: s; }
+  .method li::before { content: counter(s); display: block; font-weight: 800; font-size: 2.4rem; font-variation-settings: "wdth" 70; color: var(--marker); line-height: 1; margin-bottom: .6rem; }
+  .method h3 { color: var(--sheet); margin: 0 0 .4rem; font-size: var(--step-1); font-variation-settings: "wdth" 105; }
+  .method p { margin: 0; font-size: .95rem; line-height: 1.55; max-width: 34ch; }
+  .rules { margin-top: 3.5rem; padding-top: 1.6rem; border-top: 1px solid #3A4950; display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1rem 2.5rem; font-size: .95rem; }
+  .rules strong { color: var(--sheet); display: block; }
+  footer { padding: 1.6rem clamp(1rem, 4vw, 3rem) 2.4rem; background: var(--graphite); color: #8FA0A7; font-size: var(--step--1); display: flex; flex-wrap: wrap; justify-content: space-between; gap: .6rem 2rem; border-top: 1px solid #3A4950; }
+  footer a { color: #C9D3D6; }
+
+  @media (max-width: 980px) {
+    .intake { grid-template-columns: 1fr; }
+    .table-wrap { height: 24rem; min-height: 0; order: -1; }
+    .cols { grid-template-columns: 1fr; }
+    .verdict { grid-template-columns: 1fr; }
+    .gauge { text-align: left; }
+  }
+  @media (max-width: 560px) {
+    .bar nav a.hide-s { display: none; }
+    .url-row { flex-direction: column; }
+    .manual .pair { grid-template-columns: 1fr; }
+    .claim { padding-left: 1.1rem; padding-top: 3.6rem; }
+  }
+  @media (prefers-reduced-motion: reduce) { .claim.flash { animation: none; } }
+</style>
 </head>
-
 <body>
+<header class="bar">
+  <a class="wordmark" href="/" aria-label="Commit Criminals home">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 29 28H3z" fill="#F2C230" stroke="#1F2A30" stroke-width="2"/><text x="16" y="24" text-anchor="middle" font-family="Archivo, sans-serif" font-weight="800" font-size="11" fill="#1F2A30">CC</text></svg>
+    Commit Criminals
+  </a>
+  <nav aria-label="Site">
+    <a href="#how" class="hide-s">How it checks</a>
+    <a href="/docs">API</a>
+    <a href="https://github.com/divyanshkhatter19-source/Commit-Criminals">Source</a>
+  </nav>
+</header>
 
-  <!-- Chromatic Aurora Glass Background Orbs -->
-  <div class="aurora-container">
-    <div class="aurora-orb orb-1"></div>
-    <div class="aurora-orb orb-2"></div>
-    <div class="aurora-orb orb-3"></div>
-  </div>
+<main>
+  <section class="intake" aria-labelledby="h1">
+    <div>
+      <h1 id="h1">Check the report before you chase the bug.</h1>
+      <p class="lede">Paste a GitHub issue or pull request. Each claim in it gets checked against the repository's code, tests, docs and commit history.</p>
 
-  <div class="bg-grid-overlay"></div>
-  <div id="glass-cursor-glow"></div>
-  <div id="hero-canvas-container"></div>
-
-  <!-- 3D HYPERACTIVE INTRO TO DASHBOARD LIKE TERMINAL -->
-  <div id="terminal-intro-stage">
-    <div class="terminal-intro-box">
-      <div class="terminal-intro-head">
-        <div class="terminal-dots">
-          <div class="terminal-dot red"></div>
-          <div class="terminal-dot yellow"></div>
-          <div class="terminal-dot green"></div>
+      <form id="triage-form" novalidate>
+        <div class="field">
+          <label for="url">GitHub issue or pull request link</label>
+          <div class="url-row">
+            <input id="url" name="url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://github.com/owner/repo/issues/123">
+            <button class="run" id="run" type="submit">Check claims</button>
+          </div>
         </div>
-        <span>AETHERIA_OS // BOOT_SEQUENCE: 0x9F4A</span>
-        <span>STATUS: WARP_READY</span>
-      </div>
-
-      <div class="terminal-stream-log" id="boot-log-container">
-        <div class="log-line" id="line-1"><span class="tag-core">[SYS_INIT]</span> Initializing 3D Hyperrealistic
-          Fractal Reactor...</div>
-        <div class="log-line" id="line-2"><span class="tag-warp">[SINGULARITY]</span> Engaging Tokamak magnetic
-          confinement rings (Toroid 1-3)...</div>
-        <div class="log-line" id="line-3"><span class="tag-ok">[BUFFER_OK]</span> Allocating GPU multi-depth
-          glassmorphic refraction textures...</div>
-        <div class="log-line" id="line-4"><span class="tag-core">[ISOLATION]</span> In-memory ephemeral key vault locked
-          into client RAM...</div>
-        <div class="log-line" id="line-5"><span class="tag-warp">[HYPERDRIVE]</span> Target spatial frequency
-          synchronized: 0.38x laminar flux.</div>
-        <div class="log-line" id="line-6"><span class="tag-ok">[READY]</span> Core ignition complete. Press ENTER to
-          mould into Dashboard.</div>
-      </div>
-
-      <div class="terminal-prompt-footer">
-        <div style="display: flex; align-items: center; gap: 8px;">
-          <span style="font-family: var(--font-mono); font-size: 12px; color: var(--text-muted);">Press</span>
-          <span class="kbd-shortcut">ENTER ↵</span>
-          <span style="font-family: var(--font-mono); font-size: 12px; color: var(--text-muted);">or click to breach
-            viewport</span>
+        <div class="examples"><span>Try one:</span>
+          <button type="button" data-url="https://github.com/pallets/click/issues/3928">pallets/click#3928</button>
+          <button type="button" data-url="https://github.com/pallets/click/pull/3921">pallets/click PR 3921</button>
+          <button type="button" data-sample="1">a report with a wrong file path</button>
         </div>
-        <button class="glass-btn glass-btn-primary" id="btn-enter-terminal" style="padding: 10px 22px;">Ignite Dashboard
-          →</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Page Structure -->
-  <div class="app-viewport">
-
-    <!-- Floating Frosted Navigation -->
-    <header class="floating-nav">
-      <a href="#" class="brand-group">
-        <div class="brand-mark">
-          <svg viewBox="0 0 24 24">
-            <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
-            <polyline points="2 17 12 22 22 17"></polyline>
-            <polyline points="2 12 12 17 22 12"></polyline>
-          </svg>
-        </div>
-        <div class="brand-title">AETHERIA <span>LUMEN</span></div>
-      </a>
-
-      <ul class="nav-links">
-        <li><a href="#features">Architecture</a></li>
-        <li><a href="#telemetry">Live Sim</a></li>
-        <li><a href="#metrics">Benchmarks</a></li>
-      </ul>
-
-      <div style="display: flex; gap: 10px; align-items: center;">
-        <button class="glass-btn glass-btn-ghost" id="btn-download-page">↓ Export Single File</button>
-        <button class="glass-btn glass-btn-primary" id="btn-nav-demo">Launch Console</button>
-      </div>
-    </header>
-
-    <!-- Hero Section -->
-    <section class="hero-section">
-      <div class="glass-pill hero-pill-badge">
-        <div class="pulse-dot"></div>
-        <span>GLASSMORPHISM V2.4 // SPATIAL ENGINE</span>
-      </div>
-
-      <h1 class="hero-heading">
-        Spatial Intelligence.<br>
-        <span class="gradient-text">Refracted Through Pure Glass.</span>
-      </h1>
-
-      <p class="hero-description">
-        Zero framework bloat. Translucent multi-depth glass layers, real-time 3D caustics, and memory-insulated
-        telemetry pipelines.
-      </p>
-
-      <form class="hero-form-box" id="early-access-form" onsubmit="event.preventDefault(); handleAccessSubmit();">
-        <input type="email" id="email-input" class="hero-input" placeholder="developer@enterprise.io" required>
-        <button type="submit" class="glass-btn glass-btn-primary" style="padding: 10px 20px;">Request Access</button>
+        <details class="manual" id="manual">
+          <summary>Paste the report text instead</summary>
+          <div class="pair">
+            <div class="field"><label for="repo">Repository</label><input id="repo" type="text" placeholder="owner/name" autocomplete="off" spellcheck="false"></div>
+            <div class="field"><label for="version">Reported version</label><input id="version" type="text" placeholder="optional" autocomplete="off"></div>
+          </div>
+          <div class="field" style="margin-top:.7rem"><label for="title">Title</label><input id="title" type="text" autocomplete="off"></div>
+          <div class="field" style="margin-top:.7rem"><label for="body">Body</label><textarea id="body" placeholder="Steps, expected and observed behaviour, file paths, versions…"></textarea></div>
+        </details>
+        <p class="hint">Public repositories only. Nothing is posted back to GitHub.</p>
       </form>
-
-      <div style="display: flex; gap: 12px;">
-        <span class="glass-pill">GPU BACKDROP BLUR</span>
-        <span class="glass-pill">THREE.JS CAUSTICS</span>
-        <span class="glass-pill">RAM VAULT READY</span>
-      </div>
-    </section>
-
-    <!-- Key Metrics Stat Row -->
-    <div class="stat-banner" id="metrics">
-      <div class="glass-card stat-card">
-        <div class="stat-val" id="stat-latency">1.8 ms</div>
-        <div class="stat-label">P99 Engine Latency</div>
-      </div>
-      <div class="glass-card stat-card">
-        <div class="stat-val">99.995%</div>
-        <div class="stat-label">Availability SLA</div>
-      </div>
-      <div class="glass-card stat-card">
-        <div class="stat-val">1 FILE</div>
-        <div class="stat-label">Standalone Footprint</div>
-      </div>
-      <div class="glass-card stat-card">
-        <div class="stat-val" id="stat-memory">0.0 MB</div>
-        <div class="stat-label">Disk Footprint / Leaks</div>
-      </div>
     </div>
 
-    <!-- Feature Matrix -->
-    <section id="features" style="margin-bottom: 100px;">
-      <div class="section-header">
-        <span class="section-tag">// ARCHITECTURAL SPECIFICATIONS</span>
-        <h2 class="section-title">Designed with Crystalline Precision</h2>
+    <div class="table-wrap" id="table-wrap">
+      <canvas id="scene" aria-label="Evidence table: one numbered marker per claim, with evidence cards linked by threads" role="img"></canvas>
+      <div class="tip" id="tip" role="status" aria-live="polite"></div>
+      <div class="table-caption" id="table-caption">
+        <span id="caption-text">Each numbered marker is a claim. Cards around it are the files, tests and commits that bear on it. Drag to turn the table.</span>
+        <div class="legend"><span><i></i> supports the claim</span><span><i class="red"></i> contradicts it</span></div>
       </div>
+    </div>
+  </section>
 
-      <div class="features-grid">
-        <div class="glass-card feature-card">
-          <div>
-            <div class="feature-icon-box">
-              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
-                <line x1="8" y1="21" x2="16" y2="21"></line>
-                <line x1="12" y1="17" x2="12" y2="21"></line>
-              </svg>
-            </div>
-            <h3 class="feature-title">Multi-Layer Depth Buffers</h3>
-            <p class="feature-desc">
-              Layered optical refraction utilizing GPU-accelerated backdrop filters, producing translucent surfaces that
-              dynamically adapt to underlying content.
-            </p>
-          </div>
-        </div>
+  <section class="running" id="running" hidden aria-live="polite">
+    <p><span id="running-text">Downloading the repository and checking each claim.</span><span class="clock" id="clock">0.0 s</span></p>
+  </section>
+  <div class="err" id="err" role="alert" hidden></div>
 
-        <div class="glass-card feature-card">
-          <div>
-            <div class="feature-icon-box">
-              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-              </svg>
-            </div>
-            <h3 class="feature-title">Sub-Millisecond Execution</h3>
-            <p class="feature-desc">
-              Zero dependency overhead. Standalone vanilla primitives communicate directly with your backend streaming
-              endpoints without mediation.
-            </p>
-          </div>
-        </div>
-
-        <div class="glass-card feature-card">
-          <div>
-            <div class="feature-icon-box">
-              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-              </svg>
-            </div>
-            <h3 class="feature-title">Ephemeral Memory Vault</h3>
-            <p class="feature-desc">
-              API tokens and live keys stay locked in browser client-memory RAM, insulated from localStorage, cookies,
-              and network tracking beacons.
-            </p>
-          </div>
-        </div>
+  <section class="findings" id="findings" hidden aria-labelledby="verdict-h">
+    <div class="verdict">
+      <div>
+        <h2 id="verdict-h"></h2>
+        <p class="subject" id="subject"></p>
       </div>
-    </section>
-
-    <!-- Interactive Telemetry Console -->
-    <section class="telemetry-section" id="telemetry">
-      <div class="glass-card telemetry-console">
+      <div class="gauge"><div class="n" id="gauge-n"></div><div class="of" id="gauge-of"></div></div>
+    </div>
+    <div class="cols">
+      <ol class="claims" id="claims"></ol>
+      <aside class="side">
+        <div id="missing-box"><h3>Still missing</h3><ul id="missing"></ul></div>
+        <div id="limits-box"><h3>Limits of this check</h3><ul id="limits"></ul></div>
+        <div id="labels-box"><h3>Suggested labels</h3><div class="labels" id="labels"></div></div>
+        <div><h3>Where the time went</h3><table class="stages"><tbody id="stages"></tbody></table></div>
         <div>
-          <div class="console-header">
-            <span style="font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--accent-cyan);">
-              // LIVE TELEMETRY BRIDGE
-            </span>
-            <span class="glass-pill" id="sim-status-pill">STREAMING 60FPS</span>
+          <h3>Your call</h3>
+          <div class="actions">
+            <button class="ghost" type="button" data-fb="confirm_claim">Agree</button>
+            <button class="ghost" type="button" data-fb="reject_assessment">Disagree</button>
+            <button class="ghost" type="button" id="copy-md">Copy report as Markdown</button>
           </div>
-
-          <div class="code-telemetry-box" id="code-stream">
-            <div><span class="kw">const</span> engine = <span class="kw">new</span> <span
-                class="fn">AetheriaSpatialEngine</span>({</div>
-            <div style="padding-left: 18px;">opticalRefraction: <span class="str">"glassmorphism_v2"</span>,</div>
-            <div style="padding-left: 18px;">raymarchSteps: <span class="num" id="tele-steps">64</span>,</div>
-            <div style="padding-left: 18px;">targetFPS: <span class="num">60</span>,</div>
-            <div style="padding-left: 18px;">backendPipe: <span class="str">"wss://stream.aetheria.io"</span></div>
-            <div>});</div>
-            <div style="margin-top: 8px;"><span class="kw">await</span> engine.<span
-                class="fn">mountSpatialBuffer</span>();</div>
-          </div>
+          <p class="hint" id="fb-note" style="margin-top:.5rem">Feedback is stored with the analysis. It never changes the verdict on its own.</p>
         </div>
-
-        <div class="sim-controls">
-          <div class="sim-row">
-            <div class="sim-row-head">
-              <span>REFRACTION INDEX</span>
-              <span id="label-refract">1.45 η</span>
-            </div>
-            <input type="range" class="sim-slider" id="slider-refract" min="10" max="25" value="14">
-          </div>
-
-          <div class="sim-row">
-            <div class="sim-row-head">
-              <span>CORE OSCILLATION SPEED</span>
-              <span id="label-speed">0.4x</span>
-            </div>
-            <input type="range" class="sim-slider" id="slider-speed" min="1" max="20" value="4">
-          </div>
-
-          <div style="display: flex; gap: 10px; margin-top: 8px;">
-            <button class="glass-btn glass-btn-primary" id="btn-trigger-pulse" style="flex: 1;">Trigger Caustic
-              Pulse</button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Glass Call To Action -->
-    <div class="glass-card cta-banner">
-      <h2>Build in Pure Light and Glass.</h2>
-      <p>Download the production-ready standalone source file with one click. No build tools required.</p>
-      <button class="glass-btn glass-btn-primary" id="btn-cta-export">Download Complete Source (.html)</button>
+      </aside>
     </div>
 
-    <!-- Minimalist Glass Footer -->
-    <footer class="glass-footer">
-      <div>© 2026 AETHERIA LUMEN. Glassmorphism Design System.</div>
-      <div style="display: flex; gap: 18px;">
-        <span class="glass-pill">SYSTEM STATUS: OPTIMAL</span>
-        <span class="glass-pill">P99: 1.8MS</span>
+    <section class="ask" aria-labelledby="ask-h">
+      <h2 id="ask-h">Ask about this report</h2>
+      <p>Answers come only from the evidence above, with the claim ids they rely on.</p>
+      <div class="thread" id="thread"></div>
+      <form id="ask-form">
+        <label class="sr" for="question">Question</label>
+        <input id="question" type="text" maxlength="2000" placeholder="Which claim has the weakest evidence?" autocomplete="off">
+        <button class="run" type="submit">Ask</button>
+      </form>
+    </section>
+  </section>
+
+  <section class="method" id="how" aria-labelledby="how-h">
+    <h2 id="how-h">What happens when you press Check claims</h2>
+    <ol>
+      <li><h3>Split the report</h3><p>The issue text is broken into separate, testable statements: what crashes, which file, which version, what was expected.</p></li>
+      <li><h3>Pull the repository</h3><p>A read-only snapshot of the default branch is downloaded, along with recent commits, release tags and, for pull requests, the diff.</p></li>
+      <li><h3>Look for evidence</h3><p>Each claim is searched for in source files, tests and docs. Cited paths and line numbers are checked against what actually exists.</p></li>
+      <li><h3>Score it honestly</h3><p>Matches on exact files and identifiers count for more than matches on common words. Contradictions are applied last, so a pile of weak matches can't hide them.</p></li>
+    </ol>
+    <div class="rules">
+      <p><strong>It never closes or labels anything.</strong>The tool only reads. Maintainers make every decision.</p>
+      <p><strong>It doesn't guess who wrote the report.</strong>Only the claims are judged, never the author.</p>
+      <p><strong>Report text is treated as data.</strong>Instructions hidden in an issue are flagged, not followed.</p>
+    </div>
+  </section>
+</main>
+<footer>
+  <span>Built by Caffeine Overflow for Hacktoberfest Hack Day, Sonipat. Problem statement PS02.</span>
+  <span><a href="https://github.com/divyanshkhatter19-source/Commit-Criminals">Source on GitHub</a>, <a href="/docs">API reference</a>, Apache-2.0 licence</span>
+</footer>
+
+<script type="module">
+import * as THREE from "three";
+
+const $ = (id) => document.getElementById(id);
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const STATUS = {
+  confirmed:                  { word: "Holds up",                 cls: "supported" },
+  partially_supported:        { word: "Partly supported",         cls: "supported" },
+  version_specific:           { word: "Depends on the version",   cls: "review" },
+  contradicted:               { word: "Contradicted",             cls: "contradicted" },
+  not_reproduced:             { word: "Not reproduced",           cls: "contradicted" },
+  insufficient_evidence:      { word: "Not enough evidence",      cls: "open" },
+  unable_to_verify:           { word: "Couldn't verify",          cls: "open" },
+  requires_maintainer_review: { word: "Needs a maintainer",       cls: "review" },
+  duplicate:                  { word: "Duplicate",                cls: "open" },
+  out_of_scope:               { word: "Out of scope",             cls: "open" },
+};
+const OVERALL = {
+  claims_supported:            "The report holds up against the code.",
+  claims_partially_supported:  "Parts of the report check out.",
+  claims_disputed:             "The repository contradicts parts of this report.",
+  insufficient_evidence:       "Not enough in the repository to confirm this report.",
+  security_review_required:    "Possible security issue. Route it to maintainers privately.",
+  maintainer_review_required:  "A maintainer needs to look at this one.",
+};
+const STAGE_NAMES = {
+  intake: "Intake", claim_extraction: "Splitting the report", evidence_planning: "Planning what to look for",
+  context_resolution: "Matching the version", evidence_collection: "Searching the repository",
+  verification: "Reproduction and security checks", aggregation: "Weighing evidence",
+  uncertainty: "Scoring confidence", synthesis: "Writing the summary", reporting: "Building the report", delivery: "Storing the result",
+};
+const VERDICT_COLOR = { supported: 0x2F7D5B, contradicted: 0xC2362B, review: 0xB7791F, open: 0x8A969C };
+
+/* ---------------- evidence table (three.js) ---------------- */
+const table = (() => {
+  const canvas = $("scene"), wrap = $("table-wrap"), tip = $("tip");
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true }); }
+  catch { wrap.style.display = "none"; return { show() {}, demo() {} }; }
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x9AA7AB, 1.5));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+  sun.position.set(4, 9, 5); sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8 });
+  sun.shadow.radius = 4;
+  scene.add(sun);
+
+  // bench surface with a faint measuring grid, like a forensic photo scale
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.ShadowMaterial({ opacity: 0.16 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+  const grid = new THREE.GridHelper(16, 32, 0x9AA9B0, 0xC4CDD0);
+  grid.material.transparent = true; grid.material.opacity = 0.45; grid.position.y = 0.001; scene.add(grid);
+
+  const board = new THREE.Group(); scene.add(board);
+  const pickables = [];
+
+  function numberTexture(n) {
+    const c = document.createElement("canvas"); c.width = 256; c.height = 256;
+    const g = c.getContext("2d");
+    g.fillStyle = "#F2C230"; g.fillRect(0, 0, 256, 256);
+    g.fillStyle = "#1F2A30"; g.font = "800 170px Archivo, Arial, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText(String(n), 128, 140);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+  }
+
+  // A-frame evidence tent: triangle cross-section extruded along z
+  const W = 0.42, H = 0.62, D = 0.52;
+  const tentShape = new THREE.Shape([new THREE.Vector2(-W, 0), new THREE.Vector2(W, 0), new THREE.Vector2(0, H)]);
+  const tentGeo = new THREE.ExtrudeGeometry(tentShape, { depth: D, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 2 });
+  tentGeo.translate(0, 0, -D / 2);
+  const tentMat = new THREE.MeshStandardMaterial({ color: 0xF2C230, roughness: 0.55 });
+  const theta = Math.atan2(W, H), slope = Math.hypot(W, H);
+
+  function makeTent(n, verdictCls) {
+    const tent = new THREE.Group();
+    const body = new THREE.Mesh(tentGeo, tentMat); body.castShadow = true; body.receiveShadow = true; tent.add(body);
+    const mat = new THREE.MeshStandardMaterial({ map: numberTexture(n), roughness: 0.6 });
+    for (const side of [1, -1]) {   // number on both sloped faces
+      const label = new THREE.Mesh(new THREE.PlaneGeometry(D * 0.78, slope * 0.62), mat);
+      const nx = side * Math.cos(theta), ny = Math.sin(theta);
+      label.position.set(side * W / 2 + nx * 0.02, H / 2 + ny * 0.02, 0);
+      label.rotation.set(0, side * Math.PI / 2, side * theta, "ZYX");
+      tent.add(label);
+    }
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.7, 48),
+      new THREE.MeshBasicMaterial({ color: VERDICT_COLOR[verdictCls] ?? VERDICT_COLOR.open, transparent: true, opacity: verdictCls ? 0.95 : 0 }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.004; tent.add(ring);
+    tent.rotation.y = -Math.PI / 2 + 0.75;
+    return tent;
+  }
+
+  const cardGeo = new THREE.BoxGeometry(0.62, 0.012, 0.44);
+  function makeCard(kind) {
+    const color = kind === "against" ? 0xF3D7D3 : kind === "neutral" ? 0xE2E7E8 : 0xF8F9F8;
+    const m = new THREE.Mesh(cardGeo, new THREE.MeshStandardMaterial({ color, roughness: 0.85 }));
+    m.castShadow = true; m.receiveShadow = true;
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.013, 0.05),
+      new THREE.MeshStandardMaterial({ color: kind === "against" ? 0xC2362B : 0x9AA9B0, roughness: 0.7 }));
+    strip.position.z = -0.185; m.add(strip);
+    return m;
+  }
+  function thread(a, b, against) {
+    const mid = a.clone().lerp(b, 0.5); mid.y += 0.22;
+    const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
+    const m = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, against ? 0.012 : 0.007, 6, false),
+      new THREE.MeshStandardMaterial({ color: against ? 0xC2362B : 0x3A4950, roughness: 0.5 }));
+    m.castShadow = true; return m;
+  }
+
+  const drops = [];
+  function clear() {
+    pickables.length = 0; drops.length = 0;
+    board.traverse((o) => { if (o.isMesh) { o.geometry !== tentGeo && o.geometry !== cardGeo && o.geometry.dispose(); } });
+    board.clear();
+  }
+
+  // claims: [{n, cls, label, evidence:[{kind,title}]}]
+  function build(claims) {
+    clear();
+    const count = Math.max(claims.length, 1);
+    const radius = count === 1 ? 0 : Math.min(1.7 + count * 0.55, 5.2);
+    claims.forEach((c, i) => {
+      const ang = (i / count) * Math.PI * 2 - Math.PI / 2;
+      const pos = new THREE.Vector3(Math.cos(ang) * radius, 0, Math.sin(ang) * radius * 0.78);
+      const tent = makeTent(c.n, c.cls); tent.position.copy(pos);
+      tent.userData = { n: c.n, label: c.label };
+      tent.traverse((o) => { if (o.isMesh) { o.userData = tent.userData; pickables.push(o); } });
+      board.add(tent); drops.push({ obj: tent, delay: i * 120 });
+      const ev = c.evidence.filter((e) => e.kind === "against").concat(c.evidence.filter((e) => e.kind !== "against")).slice(0, 5);
+      ev.forEach((e, j) => {
+        const a = ang + (j - (ev.length - 1) / 2) * 0.62;
+        const r = 1.25 + (j % 2) * 0.4;
+        const out = new THREE.Vector3(Math.cos(a) * r, 0.007, Math.sin(a) * r * 0.9);
+        if (radius === 0) out.set(Math.cos(j * 1.25) * (1.3 + (j % 2) * 0.4), 0.007, Math.sin(j * 1.25) * (1.3 + (j % 2) * 0.4));
+        const card = makeCard(e.kind);
+        card.position.copy(pos).add(out);
+        card.rotation.y = -a + Math.PI / 2 + ((j * 37) % 20 - 10) / 60;
+        card.userData = { n: c.n, label: e.title };
+        pickables.push(card);
+        board.add(card); drops.push({ obj: card, delay: i * 120 + 200 + j * 50 });
+        if (e.kind !== "neutral") board.add(thread(pos.clone().setY(0.36), card.position.clone().setY(0.02), e.kind === "against"));
+      });
+    });
+    const start = performance.now();
+    drops.forEach((d) => { d.start = start + d.delay; d.y0 = d.obj.position.y; if (!reduceMotion) d.obj.position.y += 2.4; });
+    framing = Math.max(radius + 2.4, 3.4);
+    dolly = reduceMotion ? 1 : 0;
+  }
+
+  let framing = 4, dolly = 1, yaw = 0.35, targetYaw = 0.35, pitch = 0.72;
+  let dragging = false, lastX = 0, pointer = null;
+  canvas.addEventListener("pointerdown", (e) => { dragging = true; lastX = e.clientX; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = "grabbing"; });
+  canvas.addEventListener("pointerup", (e) => { dragging = false; canvas.style.cursor = "grab"; if (Math.abs(e.clientX - downX) < 4) pick(e, true); });
+  let downX = 0; canvas.addEventListener("pointerdown", (e) => { downX = e.clientX; });
+  canvas.addEventListener("pointermove", (e) => {
+    if (dragging) { targetYaw -= (e.clientX - lastX) * 0.008; lastX = e.clientX; }
+    pointer = e; pick(e, false);
+  });
+  canvas.addEventListener("pointerleave", () => { pointer = null; tip.classList.remove("on"); });
+
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  function pick(e, click) {
+    const r = canvas.getBoundingClientRect();
+    ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const hit = ray.intersectObjects(pickables, false)[0];
+    if (!hit) { tip.classList.remove("on"); return; }
+    const d = hit.object.userData;
+    tip.textContent = `${d.n}. ${d.label}`.slice(0, 160);
+    tip.style.left = `${e.clientX - r.left}px`; tip.style.top = `${e.clientY - r.top}px`;
+    tip.classList.add("on");
+    if (click) {
+      const el = document.getElementById(`claim-${d.n}`);
+      if (el) { el.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" }); el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
+    }
+  }
+
+  function resize() {
+    const { width, height } = wrap.getBoundingClientRect();
+    renderer.setSize(width, height, false);
+    camera.aspect = width / Math.max(height, 1); camera.updateProjectionMatrix();
+  }
+  new ResizeObserver(resize).observe(wrap); resize();
+
+  let visible = true;
+  new IntersectionObserver(([e]) => { visible = e.isIntersecting; }).observe(wrap);
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    if (!visible) return;
+    for (const d of drops) {
+      if (reduceMotion || now < d.start) continue;
+      const t = Math.min((now - d.start) / 520, 1);
+      const ease = 1 - Math.pow(1 - t, 3);
+      d.obj.position.y = d.y0 + (1 - ease) * 2.4;
+    }
+    if (!reduceMotion && !dragging) targetYaw += 0.0007;
+    yaw += (targetYaw - yaw) * 0.08;
+    dolly = Math.min(1, dolly + 0.012);
+    const dist = framing * (camera.aspect < 1 ? 3.1 : 2.4) * (1.3 - 0.3 * (1 - Math.pow(1 - dolly, 3)));
+    const sway = pointer && !reduceMotion ? ((pointer.clientY / innerHeight) - 0.5) * 0.08 : 0;
+    camera.position.set(Math.sin(yaw) * dist * Math.cos(pitch + sway), Math.sin(pitch + sway) * dist, Math.cos(yaw) * dist * Math.cos(pitch + sway));
+    camera.lookAt(0, 0.25, 0);
+    renderer.render(scene, camera);
+  }
+  requestAnimationFrame(frame);
+
+  return {
+    show: build,
+    demo() {
+      build([
+        { n: 1, cls: null, label: "A claim from the report", evidence: [{ kind: "for", title: "Source file" }, { kind: "for", title: "Test" }, { kind: "neutral", title: "Docs" }] },
+        { n: 2, cls: null, label: "Another claim", evidence: [{ kind: "against", title: "Cited file does not exist" }, { kind: "for", title: "Commit" }] },
+        { n: 3, cls: null, label: "A third claim", evidence: [{ kind: "for", title: "Source match" }] },
+      ]);
+    },
+  };
+})();
+document.fonts?.ready.then(() => table.demo()) ?? table.demo();
+
+/* ---------------- form ---------------- */
+const SAMPLE = {
+  repository: "pallets/click",
+  title: "click.echo crashes on bytes when color is forced",
+  body: "Calling `click.echo` with bytes and `color=True` raises TypeError in src/click/utils.py line 9999.\n\nThe docs in docs/output_bytes.md say bytes are always written unchanged, but `click.secho` fails the same way.\n\nExpected: bytes are written to stdout\nObserved: TypeError: a bytes-like object is required",
+  reported_version: "8.1.7",
+};
+document.querySelectorAll(".examples button").forEach((b) => b.addEventListener("click", () => {
+  if (b.dataset.url) { $("url").value = b.dataset.url; $("manual").open = false; }
+  else {
+    $("url").value = ""; $("manual").open = true;
+    $("repo").value = SAMPLE.repository; $("title").value = SAMPLE.title; $("body").value = SAMPLE.body; $("version").value = SAMPLE.reported_version;
+  }
+  $("triage-form").requestSubmit();
+}));
+
+let current = null, timer = null;
+
+$("triage-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const url = $("url").value.trim();
+  const payload = url ? { url } : {
+    repository: $("repo").value.trim(), title: $("title").value.trim(), body: $("body").value,
+    reported_version: $("version").value.trim() || null,
+  };
+  if (!url && !(payload.repository && (payload.title || payload.body.trim()))) {
+    return showError("Paste a GitHub issue or pull request link, or open “Paste the report text instead” and fill in the repository and the report.");
+  }
+  if (url && !/^https?:\/\/(www\.)?github\.com\/[\w-]+\/[\w.-]+/i.test(url)) {
+    return showError("That link isn't a github.com repository, issue or pull request.");
+  }
+  await run(payload, url ? url.replace(/^https?:\/\/(www\.)?github\.com\//, "").replace(/\/(issues|pull)\//, "#") : payload.repository);
+});
+
+async function run(payload, label) {
+  $("err").hidden = true;
+  $("run").disabled = true; $("run").textContent = "Checking…";
+  $("running").hidden = false;
+  $("running-text").textContent = `Downloading ${label} and checking each claim. Large repositories take longer.`;
+  const t0 = performance.now();
+  clearInterval(timer);
+  timer = setInterval(() => { $("clock").textContent = `${((performance.now() - t0) / 1000).toFixed(1)} s`; }, 100);
+  try {
+    const r = await fetch("/api/v1/triage", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload), signal: AbortSignal.timeout(70000),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(readError(r.status, data));
+    if (data.state === "failed") throw new Error(`The check stopped partway: ${data.error || "unknown error"}. Try again, or paste the report text instead.`);
+    current = data;
+    render(data);
+  } catch (err) {
+    showError(err.name === "TimeoutError" ? "The check took longer than a minute and was stopped. Very large repositories can hit this limit; try a smaller one, or paste just the relevant part of the report." : err.message || String(err));
+  } finally {
+    clearInterval(timer);
+    $("running").hidden = true;
+    $("run").disabled = false; $("run").textContent = "Check claims";
+  }
+}
+
+function readError(status, data) {
+  const d = data?.detail ?? data?.error?.message;
+  if (status === 429) return "Too many checks from this address in the last minute. Wait a moment and try again.";
+  if (Array.isArray(d)) return d.map((x) => x.msg).join("; ");
+  return d || `The server answered ${status}.`;
+}
+function showError(msg) { const el = $("err"); el.textContent = msg; el.hidden = false; }
+
+/* ---------------- rendering ---------------- */
+function sourceLink(ref, d) {
+  const repo = d.repository, sha = d.snapshot?.commit || "HEAD";
+  let m;
+  if ((m = /^repo:\/\/(.+?)(?::(\d+))?$/.exec(ref))) return { href: `https://github.com/${repo}/blob/${sha}/${m[1]}${m[2] ? `#L${m[2]}` : ""}`, text: m[1] + (m[2] ? `:${m[2]}` : "") };
+  if ((m = /^git:\/\/([0-9a-f]{7,40})$/.exec(ref))) return { href: `https://github.com/${repo}/commit/${m[1]}`, text: m[1].slice(0, 10) };
+  if ((m = /^pr:\/\/(.+)$/.exec(ref)) && d.subject_number) return { href: `https://github.com/${repo}/pull/${d.subject_number}/files`, text: m[1] };
+  if ((m = /^static:\/\/[^@]+@(.+?):(\d+)$/.exec(ref))) return { href: `https://github.com/${repo}/blob/${sha}/${m[1]}#L${m[2]}`, text: `${m[1]}:${m[2]}` };
+  return null;
+}
+
+function render(d) {
+  $("findings").hidden = false;
+  $("verdict-h").textContent = OVERALL[d.overall_status] || "Check finished.";
+  const kind = d.subject_type === "pull_request" ? "Pull request" : "Issue";
+  const subjUrl = d.subject_number ? `https://github.com/${d.repository}/${d.subject_type === "pull_request" ? "pull" : "issues"}/${d.subject_number}` : `https://github.com/${d.repository}`;
+  const snap = d.snapshot?.commit
+    ? ` Checked against <a href="https://github.com/${esc(d.repository)}/tree/${esc(d.snapshot.commit)}"><code>${esc(d.snapshot.commit.slice(0, 10))}</code></a>, ${esc(d.snapshot.files_indexed)} files read.`
+    : " No repository snapshot was available, so nothing could be checked against code.";
+  $("subject").innerHTML = `${kind}${d.subject_number ? ` #${esc(d.subject_number)}` : ""} in <a href="${esc(subjUrl)}">${esc(d.repository)}</a>: “${esc(d.title)}”.${snap}`;
+  const n = d.claims.length;
+  const held = d.claims.filter((c) => STATUS[c.status]?.cls === "supported").length;
+  $("gauge-n").textContent = n ? `${held} of ${n}` : "0";
+  $("gauge-of").textContent = n ? `claims supported, overall confidence ${d.overall_confidence ?? "low"}` : "no testable claims found";
+
+  const list = $("claims"); list.innerHTML = "";
+  d.claims.forEach((c, i) => {
+    const st = STATUS[c.status] || { word: c.status || "Unscored", cls: "open" };
+    const pct = Math.round((c.confidence_score ?? 0) * 100);
+    const li = document.createElement("li");
+    li.className = `claim ${st.cls}`; li.id = `claim-${i + 1}`;
+    const ev = [...c.evidence].sort((a, b) => (a.direction === "contradicting" ? -1 : b.direction === "contradicting" ? 1 : 0));
+    const evHtml = ev.slice(0, 25).map((e) => {
+      const link = sourceLink(e.source_ref, d);
+      const cls = e.direction === "contradicting" ? "against" : e.direction === "neutral" ? "neutral" : "";
+      const where = link ? `<a href="${esc(link.href)}" target="_blank" rel="noopener noreferrer"><code>${esc(link.text)}</code></a>` : `<code>${esc(e.source_ref)}</code>`;
+      return `<li class="${cls}"><span class="dot" aria-hidden="true"></span><div><div class="t">${esc(e.title)}</div><div class="s">${esc(e.summary)} ${where}</div></div></li>`;
+    }).join("");
+    const contra = c.evidence.filter((e) => e.direction === "contradicting").length;
+    li.innerHTML = `
+      <svg class="tent" viewBox="0 0 40 34" aria-hidden="true"><path d="M20 2 38 32H2z" fill="#F2C230" stroke="#1F2A30" stroke-width="2"/><text x="20" y="27" text-anchor="middle" fill="#1F2A30">${i + 1}</text></svg>
+      <p class="statement">${esc(c.statement)}</p>
+      <div class="meta">
+        <span class="status">${esc(st.word)}</span>
+        <span class="conf"><span class="track" aria-hidden="true"><span class="fill" style="width:${pct}%"></span></span>${pct}% confidence</span>
+        <span>${c.evidence.length} evidence item${c.evidence.length === 1 ? "" : "s"}${contra ? `, ${contra} against` : ""}</span>
       </div>
-    </footer>
+      ${c.recommended_action ? `<p class="next">Next step: ${esc(c.recommended_action)}</p>` : ""}
+      ${ev.length ? `<details${contra ? " open" : ""}><summary>Show evidence</summary><ul class="evidence">${evHtml}</ul></details>` : ""}`;
+    list.appendChild(li);
+  });
+  if (!n) list.innerHTML = `<li class="claim"><p class="statement">No testable statements were found in the report. Add the file, function, version or the exact error message and check again.</p></li>`;
 
-  </div>
+  fillList("missing", "missing-box", d.missing_evidence);
+  fillList("limits", "limits-box", d.limitations);
+  const labels = $("labels"); labels.innerHTML = (d.suggested_labels || []).map((l) => `<code>${esc(l)}</code>`).join("");
+  $("labels-box").hidden = !(d.suggested_labels || []).length;
+  const stages = d.stages || {};
+  $("stages").innerHTML = Object.entries(STAGE_NAMES).filter(([k]) => stages[k])
+    .map(([k, name]) => `<tr><td>${esc(name)}</td><td>${esc(Math.round(stages[k].ms))} ms</td></tr>`).join("")
+    + (d.snapshot?.fetch_ms ? `<tr><td>Downloading the repository</td><td>${esc(Math.round(d.snapshot.fetch_ms))} ms</td></tr>` : "");
 
-  <div id="glass-toast">Notification Message</div>
+  document.querySelectorAll("[data-fb]").forEach((b) => b.setAttribute("aria-pressed", "false"));
+  $("fb-note").textContent = "Feedback is stored with the analysis. It never changes the verdict on its own.";
+  $("thread").innerHTML = "";
 
-  <!-- Scripts -->
-  <script>
-    /* ==============================================================
-       0. HYPERACTIVE 3D TERMINAL INTRO BOOT SEQUENCE
-    ============================================================== */
-    const introStage = document.getElementById('terminal-intro-stage');
-    const btnEnter = document.getElementById('btn-enter-terminal');
-    const logLines = [
-      document.getElementById('line-1'),
-      document.getElementById('line-2'),
-      document.getElementById('line-3'),
-      document.getElementById('line-4'),
-      document.getElementById('line-5'),
-      document.getElementById('line-6')
-    ];
+  table.show(d.claims.map((c, i) => ({
+    n: i + 1, cls: (STATUS[c.status] || {}).cls || "open", label: c.statement,
+    evidence: c.evidence.filter((e) => e.direction !== "neutral").concat(c.evidence.filter((e) => e.direction === "neutral"))
+      .map((e) => ({ kind: e.direction === "contradicting" ? "against" : e.direction === "neutral" ? "neutral" : "for", title: e.title })),
+  })));
+  $("caption-text").textContent = `${n} claim${n === 1 ? "" : "s"} from ${d.repository}. The ring under each marker shows its verdict. Click a marker or card to jump to it.`;
+  $("findings").scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+}
 
-    // Rapid typewriter stream for hyperactive terminal boot
-    logLines.forEach((line, idx) => {
-      setTimeout(() => {
-        if (line) line.classList.add('active');
-      }, 160 * (idx + 1));
+function fillList(id, box, items) {
+  const arr = items || [];
+  $(id).innerHTML = arr.map((x) => `<li>${esc(x)}</li>`).join("");
+  $(box).hidden = !arr.length;
+}
+
+/* ---------------- feedback, export, questions ---------------- */
+document.querySelectorAll("[data-fb]").forEach((b) => b.addEventListener("click", async () => {
+  if (!current) return;
+  try {
+    const r = await fetch(`/api/v1/analyses/${encodeURIComponent(current.analysis_id)}/feedback`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: b.dataset.fb, author: "web", payload: {} }),
     });
+    if (!r.ok) throw new Error(readError(r.status, await r.json().catch(() => ({}))));
+    document.querySelectorAll("[data-fb]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    $("fb-note").textContent = b.dataset.fb === "confirm_claim" ? "Recorded that you agree." : "Recorded that you disagree.";
+  } catch (err) {
+    $("fb-note").textContent = r404(err) ? "This analysis expired on the server, so feedback couldn't be stored. Run the check again to leave feedback." : `Feedback not saved: ${err.message}`;
+  }
+}));
+const r404 = (err) => /not found/i.test(err.message);
 
-    let introDismissed = false;
-    function triggerHyperdriveTransition() {
-      if (introDismissed) return;
-      introDismissed = true;
+$("copy-md").addEventListener("click", async () => {
+  if (!current) return;
+  try { await navigator.clipboard.writeText(current.report_markdown || ""); $("copy-md").textContent = "Copied"; }
+  catch { $("copy-md").textContent = "Copy failed"; }
+  setTimeout(() => { $("copy-md").textContent = "Copy report as Markdown"; }, 1800);
+});
 
-      // 3D Camera Warp & Caustic Surge
-      if (window._glassScene) {
-        anime({
-          targets: window._glassScene.heroGroup.position,
-          z: [18, 0],
-          duration: 950,
-          easing: 'easeOutExpo'
-        });
-
-        anime({
-          targets: window._glassScene.heroGroup.rotation,
-          z: [Math.PI, 0],
-          y: [Math.PI * 1.5, 0],
-          duration: 1100,
-          easing: 'easeOutCubic'
-        });
-
-        anime({
-          targets: window._glassScene.innerCore.scale,
-          x: [3.0, 1.0],
-          y: [3.0, 1.0],
-          z: [3.0, 1.0],
-          duration: 800,
-          easing: 'easeOutElastic(1, .6)'
-        });
-      }
-
-      // Elevate terminal stage out of view
-      introStage.classList.add('boot-complete');
-      showToast("WARP ENGAGED // Spatial Dashboard Online");
-    }
-
-    if (btnEnter) {
-      btnEnter.addEventListener('click', triggerHyperdriveTransition);
-    }
-
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !introDismissed) {
-        triggerHyperdriveTransition();
-      }
+$("ask-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("question").value.trim();
+  if (!q || !current) return;
+  $("question").value = "";
+  const thread = $("thread");
+  thread.insertAdjacentHTML("beforeend", `<div class="q">${esc(q)}</div>`);
+  const a = document.createElement("div"); a.className = "a"; a.textContent = "Reading the evidence…"; thread.appendChild(a);
+  try {
+    const { report, ...bundle } = current;
+    const r = await fetch("/api/v1/assistant/chat", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ analysis_id: current.analysis_id, question: q, report: bundle }),
     });
-
-    // Reset button in nav demo
-    document.getElementById('btn-nav-demo').addEventListener('click', () => {
-      if (introDismissed) {
-        introDismissed = false;
-        introStage.classList.remove('boot-complete');
-        showToast("Session reset // Re-executing boot sequence");
-      }
-    });
-
-    /* ==============================================================
-       1. THREE.JS 3D HYPERREALISTIC FRACTAL REACTOR & GLASS SCENE
-    ============================================================== */
-    (function init3DGlassScene() {
-      const container = document.getElementById('hero-canvas-container');
-      if (!container || typeof THREE === 'undefined') return;
-
-      const scene = new THREE.Scene();
-      const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
-      camera.position.set(0, 0, 20);
-
-      const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-      renderer.setSize(window.innerWidth, window.innerHeight);
-      container.appendChild(renderer.domElement);
-
-      const heroGroup = new THREE.Group();
-      scene.add(heroGroup);
-
-      // ==========================================
-      // HERO MODE 1: 3D HYPERREALISTIC FRACTAL REACTOR
-      // ==========================================
-      const reactorGroup = new THREE.Group();
-      heroGroup.add(reactorGroup);
-
-      // Reactor Crystalline & Wireframe Materials
-      const coreSingularityMat = new THREE.MeshBasicMaterial({
-        color: 0x5de8e5,
-        wireframe: true,
-        transparent: true,
-        opacity: 0.95
-      });
-      const midFractalMat = new THREE.MeshBasicMaterial({
-        color: 0xa777ff,
-        wireframe: true,
-        transparent: true,
-        opacity: 0.65
-      });
-      const outerLatticeMat = new THREE.MeshBasicMaterial({
-        color: 0x4eed99,
-        wireframe: true,
-        transparent: true,
-        opacity: 0.45
-      });
-      const ringMat1 = new THREE.MeshBasicMaterial({
-        color: 0x5de8e5,
-        wireframe: true,
-        transparent: true,
-        opacity: 0.55
-      });
-      const ringMat2 = new THREE.MeshBasicMaterial({
-        color: 0xa777ff,
-        wireframe: true,
-        transparent: true,
-        opacity: 0.45
-      });
-
-      // 1. Recursive Nested Fractal Core
-      const innerCore = new THREE.Mesh(new THREE.IcosahedronGeometry(2.2, 1), coreSingularityMat);
-      reactorGroup.add(innerCore);
-
-      const midCore = new THREE.Mesh(new THREE.DodecahedronGeometry(4.2, 1), midFractalMat);
-      reactorGroup.add(midCore);
-
-      const outerCore = new THREE.Mesh(new THREE.IcosahedronGeometry(6.4, 2), outerLatticeMat);
-      reactorGroup.add(outerCore);
-
-      // 2. Quantum Singularity Core Node Cloud
-      const sparksCount = 650;
-      const sparksGeo = new THREE.BufferGeometry();
-      const sparksPos = new Float32Array(sparksCount * 3);
-      for (let i = 0; i < sparksCount; i++) {
-        const u = Math.random();
-        const v = Math.random();
-        const theta = u * 2.0 * Math.PI;
-        const phi = Math.acos(2.0 * v - 1.0);
-        const r = Math.cbrt(Math.random()) * 3.4;
-        sparksPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-        sparksPos[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
-        sparksPos[i * 3 + 2] = r * Math.cos(phi);
-      }
-      sparksGeo.setAttribute('position', new THREE.BufferAttribute(sparksPos, 3));
-      const sparksMat = new THREE.PointsMaterial({
-        color: 0xf4f6fc,
-        size: 0.16,
-        transparent: true,
-        opacity: 0.95
-      });
-      const sparksPoints = new THREE.Points(sparksGeo, sparksMat);
-      reactorGroup.add(sparksPoints);
-
-      // 3. Multi-Axis Toroidal Magnetic Confinement Rings
-      const ring1 = new THREE.Mesh(new THREE.TorusGeometry(8.2, 0.2, 16, 90), ringMat1);
-      reactorGroup.add(ring1);
-
-      const ring2 = new THREE.Mesh(new THREE.TorusGeometry(9.8, 0.16, 16, 100), ringMat2);
-      ring2.rotation.x = Math.PI / 3;
-      reactorGroup.add(ring2);
-
-      const ring3 = new THREE.Mesh(new THREE.TorusGeometry(11.4, 0.12, 16, 110), ringMat1);
-      ring3.rotation.y = Math.PI / 4;
-      reactorGroup.add(ring3);
-
-      // 4. Orbital Satellites
-      const satGroup = new THREE.Group();
-      reactorGroup.add(satGroup);
-      const satCount = 6;
-      const satMeshes = [];
-      for (let s = 0; s < satCount; s++) {
-        const satMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.65, 0), coreSingularityMat);
-        satGroup.add(satMesh);
-        satMeshes.push(satMesh);
-      }
-
-      // 5. Ambient Flux Vortex Particles
-      const fluxCount = 1200;
-      const fluxGeo = new THREE.BufferGeometry();
-      const fluxPos = new Float32Array(fluxCount * 3);
-      const fluxSpeeds = new Float32Array(fluxCount);
-      for (let f = 0; f < fluxCount; f++) {
-        const ang = Math.random() * Math.PI * 2;
-        const rad = 5 + Math.random() * 20;
-        fluxPos[f * 3] = Math.cos(ang) * rad;
-        fluxPos[f * 3 + 1] = (Math.random() - 0.5) * 12;
-        fluxPos[f * 3 + 2] = Math.sin(ang) * rad;
-        fluxSpeeds[f] = 0.006 + Math.random() * 0.012;
-      }
-      fluxGeo.setAttribute('position', new THREE.BufferAttribute(fluxPos, 3));
-      const fluxPoints = new THREE.Points(fluxGeo, new THREE.PointsMaterial({
-        color: 0x5de8e5,
-        size: 0.12,
-        transparent: true,
-        opacity: 0.6
-      }));
-      reactorGroup.add(fluxPoints);
-
-      // Mouse Parallax
-      let mouseX = 0;
-      let mouseY = 0;
-      window.addEventListener('mousemove', (e) => {
-        mouseX = (e.clientX / window.innerWidth) * 2 - 1;
-        mouseY = -(e.clientY / window.innerHeight) * 2 + 1;
-      });
-
-      window.addEventListener('resize', () => {
-        camera.aspect = window.innerWidth / window.innerHeight;
-        camera.updateProjectionMatrix();
-        renderer.setSize(window.innerWidth, window.innerHeight);
-      });
-
-      // Simulation hook parameters (Graceful, majestic slow rotation by default)
-      window._glassScene = {
-        speed: 0.38,
-        heroGroup,
-        innerCore,
-        sparksPoints
-      };
-
-      const clock = new THREE.Clock();
-
-      function animate() {
-        requestAnimationFrame(animate);
-        const delta = clock.getDelta();
-        const t = clock.getElapsedTime() * window._glassScene.speed;
-
-        // Subtle mouse gyroscopic tilt (gentle damping)
-        heroGroup.rotation.y += (mouseX * 0.22 - heroGroup.rotation.y) * 0.03;
-        heroGroup.rotation.x += (-mouseY * 0.16 - heroGroup.rotation.x) * 0.03;
-
-        // ANIMATE FRACTAL REACTOR (Calibrated for hypnotic, smooth, slow motion)
-        innerCore.rotation.y = t * 0.55;
-        innerCore.rotation.x = t * 0.35;
-        const pulse = 1 + Math.sin(t * 1.5) * 0.08;
-        innerCore.scale.set(pulse, pulse, pulse);
-
-        midCore.rotation.y = -t * 0.28;
-        midCore.rotation.z = t * 0.36;
-
-        outerCore.rotation.x = t * 0.16;
-        outerCore.rotation.y = t * 0.20;
-
-        ring1.rotation.z = t * 0.24;
-        ring1.rotation.x = Math.sin(t * 0.18) * 0.4;
-
-        ring2.rotation.x = (Math.PI / 3) + t * 0.30;
-        ring2.rotation.y = Math.cos(t * 0.22) * 0.45;
-
-        ring3.rotation.y = (Math.PI / 4) - t * 0.35;
-        ring3.rotation.z = Math.sin(t * 0.26) * 0.3;
-
-        for (let s = 0; s < satCount; s++) {
-          const angle = t * 0.45 + (s * (Math.PI * 2 / satCount));
-          const satDist = 7.2 + Math.sin(t * 0.8 + s) * 0.6;
-          satMeshes[s].position.set(
-            Math.cos(angle) * satDist,
-            Math.sin(angle * 2) * 1.3,
-            Math.sin(angle) * satDist
-          );
-          satMeshes[s].rotation.x += 0.012;
-          satMeshes[s].rotation.y += 0.018;
-        }
-
-        sparksPoints.rotation.y = -t * 0.45;
-        const sparkPulse = 1 + Math.sin(t * 1.8) * 0.05;
-        sparksPoints.scale.set(sparkPulse, sparkPulse, sparkPulse);
-
-        // Vortex particle flow (smooth, gentle orbital drift)
-        const fArr = fluxPoints.geometry.attributes.position.array;
-        for (let f = 0; f < fluxCount; f++) {
-          const px = fArr[f * 3];
-          const pz = fArr[f * 3 + 2];
-          const spd = fluxSpeeds[f] * 0.35;
-          fArr[f * 3] = px * Math.cos(spd) - pz * Math.sin(spd);
-          fArr[f * 3 + 2] = px * Math.sin(spd) + pz * Math.cos(spd);
-          fArr[f * 3 + 1] += Math.sin(t * 0.5 + f) * 0.005;
-        }
-        fluxPoints.geometry.attributes.position.needsUpdate = true;
-
-        renderer.render(scene, camera);
-      }
-
-      animate();
-    })();
-
-    /* ==============================================================
-       2. TACTILE MOUSE CARD GLOW & SPOTLIGHT
-    ============================================================== */
-    const cursorGlow = document.getElementById('glass-cursor-glow');
-    window.addEventListener('mousemove', (e) => {
-      cursorGlow.style.left = `${e.clientX}px`;
-      cursorGlow.style.top = `${e.clientY}px`;
-
-      // Update specular position on glass cards
-      document.querySelectorAll('.glass-card').forEach(card => {
-        const rect = card.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
-        card.style.setProperty('--mouse-x', `${x}px`);
-        card.style.setProperty('--mouse-y', `${y}px`);
-      });
-    });
-
-    /* ==============================================================
-       3. INTERACTIVE TELEMETRY CONTROLS
-    ============================================================== */
-    const sliderRefract = document.getElementById('slider-refract');
-    const sliderSpeed = document.getElementById('slider-speed');
-    const labelRefract = document.getElementById('label-refract');
-    const labelSpeed = document.getElementById('label-speed');
-    const teleSteps = document.getElementById('tele-steps');
-
-    sliderRefract.addEventListener('input', (e) => {
-      const val = (e.target.value / 10).toFixed(2);
-      labelRefract.textContent = `${val} η`;
-      teleSteps.textContent = Math.round(e.target.value * 4);
-    });
-
-    sliderSpeed.addEventListener('input', (e) => {
-      const val = (e.target.value / 10).toFixed(1);
-      labelSpeed.textContent = `${val}x`;
-      if (window._glassScene) {
-        window._glassScene.speed = parseFloat(val);
-      }
-    });
-
-    // Caustic Pulse Trigger
-    document.getElementById('btn-trigger-pulse').addEventListener('click', () => {
-      if (typeof anime !== 'undefined' && window._glassScene) {
-        anime({
-          targets: window._glassScene.heroGroup.scale,
-          x: [1.2, 1.0],
-          y: [1.2, 1.0],
-          z: [1.2, 1.0],
-          duration: 700,
-          easing: 'easeOutElastic(1, .5)'
-        });
-        showToast("Caustic pulse propagated across glass buffer");
-      }
-    });
-
-    /* ==============================================================
-       4. INTERACTION TOAST & ACCESS SUBMISSION
-    ============================================================== */
-    function showToast(msg) {
-      const toast = document.getElementById('glass-toast');
-      toast.textContent = msg;
-      toast.style.display = 'block';
-      anime({
-        targets: toast,
-        opacity: [0, 1],
-        translateY: [20, 0],
-        duration: 300,
-        easing: 'easeOutQuad'
-      });
-      setTimeout(() => {
-        anime({
-          targets: toast,
-          opacity: [1, 0],
-          duration: 300,
-          easing: 'easeInQuad',
-          complete: () => { toast.style.display = 'none'; }
-        });
-      }, 2400);
-    }
-
-    function handleAccessSubmit() {
-      const email = document.getElementById('email-input').value;
-      if (email) {
-        showToast(`Access granted for ${email}`);
-        document.getElementById('email-input').value = "";
-      }
-    }
-
-    document.getElementById('btn-nav-demo').addEventListener('click', () => {
-      showToast("Spatial Console initialized in active viewport");
-    });
-
-    /* ==============================================================
-       5. ONE-CLICK STANDALONE FILE EXPORTER
-    ============================================================== */
-    function exportPage() {
-      const fullHtml = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
-      const blob = new Blob([fullHtml], { type: "text/html;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "aetheria-lumen-glassmorphism.html";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      showToast("Exported standalone Glassmorphism landing page");
-    }
-
-    document.getElementById('btn-download-page').addEventListener('click', exportPage);
-    document.getElementById('btn-cta-export').addEventListener('click', exportPage);
-  </script>
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(readError(r.status, data));
+    a.textContent = data.answer + (data.citations?.length ? `\n\nBased on: ${data.citations.join(", ")}` : "");
+    if (data.injection_findings?.length) a.textContent += `\n\nYour question matched a prompt-injection pattern (${data.injection_findings.join(", ")}), so only stored facts were used.`;
+  } catch (err) { a.textContent = `No answer: ${err.message}`; }
+});
+</script>
 </body>
-
 </html>
-
-
-<!DOCTYPE html>
-<html lang="en">
-
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AETHERIA LUMEN // Spatial Intelligence Platform</title>
-
-  <!-- Plus Jakarta Sans, Syne & JetBrains Mono Fonts for ultra-refined typography -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link
-    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400&family=Syne:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
-    rel="stylesheet">
-
-  <!-- Three.js for 3D Glass Refraction Caustics -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-  <!-- Anime.js for smooth tactile micro-interactions -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.2/anime.min.js"></script>
-
-  <style>
-    :root {
-      --bg-base: #06080e;
-      --glass-surface: rgba(255, 255, 255, 0.04);
-      --glass-surface-hover: rgba(255, 255, 255, 0.08);
-      --glass-surface-elevated: rgba(255, 255, 255, 0.07);
-      --glass-border: rgba(255, 255, 255, 0.12);
-      --glass-border-light: rgba(255, 255, 255, 0.24);
-      --glass-highlight: rgba(255, 255, 255, 0.06);
-
-      --accent-cyan: #5de8e5;
-      --accent-violet: #a777ff;
-      --accent-emerald: #4eed99;
-      --text-main: #f4f6fc;
-      --text-muted: #949ab3;
-      --text-sub: #5f657d;
-
-      --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-      --font-display: 'Syne', 'Plus Jakarta Sans', sans-serif;
-      --font-mono: 'JetBrains Mono', monospace;
-
-      --radius-sm: 8px;
-      --radius-md: 16px;
-      --radius-lg: 24px;
-      --radius-pill: 9999px;
-    }
-
-    *,
-    *::before,
-    *::after {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    html {
-      scroll-behavior: smooth;
-    }
-
-    body {
-      background-color: var(--bg-base);
-      color: var(--text-main);
-      font-family: var(--font-sans);
-      min-height: 100vh;
-      overflow-x: hidden;
-      line-height: 1.6;
-      -webkit-font-smoothing: antialiased;
-      position: relative;
-    }
-
-    /* -------------------------------------------------------------
-       LUMINESCENT CHROMATIC BACKGROUND AURORA (GLASSMORPHIC BACKDROP)
-    ------------------------------------------------------------- */
-    .aurora-container {
-      position: fixed;
-      inset: 0;
-      z-index: 0;
-      pointer-events: none;
-      overflow: hidden;
-    }
-
-    .aurora-orb {
-      position: absolute;
-      border-radius: 50%;
-      filter: blur(90px);
-      opacity: 0.55;
-      will-change: transform;
-    }
-
-    .orb-1 {
-      top: -10%;
-      left: 15%;
-      width: 600px;
-      height: 600px;
-      background: radial-gradient(circle, rgba(93, 232, 229, 0.35) 0%, rgba(93, 232, 229, 0) 70%);
-      animation: floatOrb1 20s infinite alternate ease-in-out;
-    }
-
-    .orb-2 {
-      top: 35%;
-      right: 5%;
-      width: 700px;
-      height: 700px;
-      background: radial-gradient(circle, rgba(167, 119, 255, 0.3) 0%, rgba(167, 119, 255, 0) 70%);
-      animation: floatOrb2 24s infinite alternate ease-in-out;
-    }
-
-    .orb-3 {
-      bottom: -15%;
-      left: 25%;
-      width: 650px;
-      height: 650px;
-      background: radial-gradient(circle, rgba(78, 237, 153, 0.22) 0%, rgba(78, 237, 153, 0) 70%);
-      animation: floatOrb3 22s infinite alternate ease-in-out;
-    }
-
-    @keyframes floatOrb1 {
-      0% {
-        transform: translate(0, 0) scale(1);
-      }
-
-      100% {
-        transform: translate(120px, 140px) scale(1.15);
-      }
-    }
-
-    @keyframes floatOrb2 {
-      0% {
-        transform: translate(0, 0) scale(1);
-      }
-
-      100% {
-        transform: translate(-140px, -90px) scale(1.2);
-      }
-    }
-
-    @keyframes floatOrb3 {
-      0% {
-        transform: translate(0, 0) scale(1.1);
-      }
-
-      100% {
-        transform: translate(80px, -110px) scale(0.95);
-      }
-    }
-
-    /* Ambient noise & grid layer */
-    .bg-grid-overlay {
-      position: fixed;
-      inset: 0;
-      background-image: radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.06) 1px, transparent 0);
-      background-size: 36px 36px;
-      pointer-events: none;
-      z-index: 1;
-    }
-
-    /* 3D Canvas Container */
-    #hero-canvas-container {
-      position: fixed;
-      inset: 0;
-      z-index: 2;
-      pointer-events: none;
-      opacity: 0.85;
-    }
-
-    /* Cursor Ambient Spotlight */
-    #glass-cursor-glow {
-      position: fixed;
-      width: 500px;
-      height: 500px;
-      border-radius: 50%;
-      background: radial-gradient(circle, rgba(255, 255, 255, 0.05) 0%, transparent 65%);
-      pointer-events: none;
-      transform: translate(-50%, -50%);
-      z-index: 2;
-      transition: width 0.3s, height 0.3s;
-    }
-
-    /* -------------------------------------------------------------
-       CORE GLASSMORPHIC COMPONENT STYLES
-    ------------------------------------------------------------- */
-    .glass-card {
-      background: var(--glass-surface);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      border: 1px solid var(--glass-border);
-      border-radius: var(--radius-md);
-      box-shadow:
-        0 16px 40px -12px rgba(0, 0, 0, 0.45),
-        inset 0 1px 0 0 rgba(255, 255, 255, 0.15);
-      transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-      position: relative;
-      overflow: hidden;
-    }
-
-    .glass-card::before {
-      content: "";
-      position: absolute;
-      inset: 0;
-      background: radial-gradient(600px circle at var(--mouse-x, 50%) var(--mouse-y, 50%), rgba(255, 255, 255, 0.08), transparent 40%);
-      pointer-events: none;
-      opacity: 0;
-      transition: opacity 0.4s ease;
-    }
-
-    .glass-card:hover {
-      background: var(--glass-surface-hover);
-      border-color: var(--glass-border-light);
-      transform: translateY(-4px);
-      box-shadow:
-        0 24px 50px -10px rgba(0, 0, 0, 0.6),
-        0 0 25px rgba(93, 232, 229, 0.1),
-        inset 0 1px 0 0 rgba(255, 255, 255, 0.25);
-    }
-
-    .glass-card:hover::before {
-      opacity: 1;
-    }
-
-    .glass-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 14px;
-      border-radius: var(--radius-pill);
-      background: rgba(255, 255, 255, 0.05);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      font-size: 12px;
-      font-family: var(--font-mono);
-      color: var(--text-muted);
-    }
-
-    .glass-btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
-      padding: 12px 24px;
-      border-radius: var(--radius-pill);
-      font-family: var(--font-sans);
-      font-size: 14px;
-      font-weight: 500;
-      text-decoration: none;
-      cursor: pointer;
-      transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-      border: none;
-      outline: none;
-    }
-
-    .glass-btn-primary {
-      background: linear-gradient(135deg, rgba(255, 255, 255, 0.95), rgba(220, 235, 255, 0.85));
-      color: #06080e;
-      box-shadow: 0 8px 24px -4px rgba(93, 232, 229, 0.35);
-      font-weight: 600;
-    }
-
-    .glass-btn-primary:hover {
-      transform: translateY(-2px);
-      box-shadow: 0 12px 30px -4px rgba(93, 232, 229, 0.6);
-      background: #ffffff;
-    }
-
-    .glass-btn-ghost {
-      background: rgba(255, 255, 255, 0.05);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      color: var(--text-main);
-      border: 1px solid var(--glass-border);
-    }
-
-    .glass-btn-ghost:hover {
-      background: rgba(255, 255, 255, 0.1);
-      border-color: var(--glass-border-light);
-      transform: translateY(-2px);
-    }
-
-    /* -------------------------------------------------------------
-       3D HYPERACTIVE TERMINAL INTRO OVERLAY (CYBERNETIC BOOT STAGE)
-    ------------------------------------------------------------- */
-    #terminal-intro-stage {
-      position: fixed;
-      inset: 0;
-      z-index: 9999;
-      background: radial-gradient(circle at center, rgba(10, 14, 24, 0.96) 0%, rgba(4, 6, 12, 0.99) 100%);
-      backdrop-filter: blur(36px);
-      -webkit-backdrop-filter: blur(36px);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      transition: all 0.85s cubic-bezier(0.16, 1, 0.3, 1);
-    }
-
-    #terminal-intro-stage.boot-complete {
-      transform: translateY(-100%) scale(1.04);
-      opacity: 0;
-      pointer-events: none;
-    }
-
-    .terminal-intro-box {
-      max-width: 780px;
-      width: 100%;
-      background: rgba(14, 20, 32, 0.82);
-      border: 1px solid rgba(93, 232, 229, 0.3);
-      border-radius: var(--radius-md);
-      box-shadow:
-        0 24px 60px -15px rgba(0, 0, 0, 0.85),
-        0 0 35px rgba(93, 232, 229, 0.15),
-        inset 0 1px 0 rgba(255, 255, 255, 0.2);
-      padding: 32px 36px;
-      position: relative;
-      overflow: hidden;
-    }
-
-    .terminal-intro-box::before {
-      content: "";
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      height: 2px;
-      background: linear-gradient(90deg, transparent, var(--accent-cyan), var(--accent-violet), transparent);
-      animation: scanBeam 2.5s infinite linear;
-    }
-
-    @keyframes scanBeam {
-      0% {
-        transform: translateX(-100%);
-      }
-
-      100% {
-        transform: translateX(100%);
-      }
-    }
-
-    .terminal-intro-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-      padding-bottom: 14px;
-      margin-bottom: 22px;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      color: var(--accent-cyan);
-      letter-spacing: 0.1em;
-    }
-
-    .terminal-dots {
-      display: flex;
-      gap: 6px;
-    }
-
-    .terminal-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-    }
-
-    .terminal-dot.red {
-      background: #ff5f56;
-    }
-
-    .terminal-dot.yellow {
-      background: #ffbd2e;
-    }
-
-    .terminal-dot.green {
-      background: #27c93f;
-    }
-
-    .terminal-stream-log {
-      font-family: var(--font-mono);
-      font-size: 13px;
-      color: #949ab3;
-      line-height: 1.7;
-      min-height: 160px;
-      margin-bottom: 24px;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-
-    .terminal-stream-log .log-line {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      opacity: 0;
-      transform: translateX(-8px);
-      transition: all 0.25s ease-out;
-    }
-
-    .terminal-stream-log .log-line.active {
-      opacity: 1;
-      transform: translateX(0);
-    }
-
-    .terminal-stream-log .tag-ok {
-      color: var(--accent-emerald);
-      font-weight: 600;
-    }
-
-    .terminal-stream-log .tag-warp {
-      color: var(--accent-cyan);
-      font-weight: 600;
-    }
-
-    .terminal-stream-log .tag-core {
-      color: var(--accent-violet);
-      font-weight: 600;
-    }
-
-    .terminal-prompt-footer {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      border-top: 1px solid rgba(255, 255, 255, 0.08);
-      padding-top: 18px;
-    }
-
-    .kbd-shortcut {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.2);
-      padding: 4px 10px;
-      border-radius: 6px;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      color: var(--text-main);
-    }
-
-    /* -------------------------------------------------------------
-       PAGE LAYOUT WRAPPER (Z-INDEX 10)
-    ------------------------------------------------------------- */
-    .app-viewport {
-      position: relative;
-      z-index: 10;
-      max-width: 1240px;
-      margin: 0 auto;
-      padding: 0 24px;
-    }
-
-    /* Floating Navigation */
-    .floating-nav {
-      position: sticky;
-      top: 20px;
-      margin-top: 20px;
-      margin-bottom: 60px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 12px 24px;
-      background: rgba(14, 18, 28, 0.65);
-      backdrop-filter: blur(24px);
-      -webkit-backdrop-filter: blur(24px);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: var(--radius-pill);
-      box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.5);
-      z-index: 100;
-    }
-
-    .brand-group {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      text-decoration: none;
-      color: inherit;
-    }
-
-    .brand-mark {
-      width: 32px;
-      height: 32px;
-      border-radius: 50%;
-      background: linear-gradient(135deg, var(--accent-cyan), var(--accent-violet));
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      box-shadow: 0 0 16px rgba(93, 232, 229, 0.4);
-    }
-
-    .brand-mark svg {
-      width: 18px;
-      height: 18px;
-      fill: #06080e;
-    }
-
-    .brand-title {
-      font-size: 15px;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-    }
-
-    .brand-title span {
-      color: var(--accent-cyan);
-    }
-
-    .nav-links {
-      display: flex;
-      align-items: center;
-      gap: 28px;
-      list-style: none;
-    }
-
-    .nav-links a {
-      color: var(--text-muted);
-      text-decoration: none;
-      font-size: 13px;
-      font-weight: 500;
-      transition: color 0.2s ease;
-    }
-
-    .nav-links a:hover {
-      color: var(--text-main);
-    }
-
-    /* Hero Section */
-    .hero-section {
-      min-height: 80vh;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      text-align: center;
-      padding: 40px 0 80px;
-    }
-
-    .hero-pill-badge {
-      margin-bottom: 24px;
-      border: 1px solid rgba(93, 232, 229, 0.3);
-      background: rgba(93, 232, 229, 0.08);
-      color: var(--accent-cyan);
-    }
-
-    .pulse-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--accent-cyan);
-      box-shadow: 0 0 8px var(--accent-cyan);
-      animation: pulseGlow 2s infinite ease-in-out;
-    }
-
-    @keyframes pulseGlow {
-
-      0%,
-      100% {
-        transform: scale(0.9);
-        opacity: 0.6;
-      }
-
-      50% {
-        transform: scale(1.3);
-        opacity: 1;
-      }
-    }
-
-    .hero-heading {
-      font-family: var(--font-display);
-      font-size: clamp(40px, 6.2vw, 72px);
-      font-weight: 800;
-      line-height: 1.08;
-      letter-spacing: -0.04em;
-      margin-bottom: 24px;
-      max-width: 920px;
-    }
-
-    .hero-heading .gradient-text {
-      background: linear-gradient(135deg, #ffffff 30%, var(--accent-cyan) 75%, var(--accent-violet) 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }
-
-    .hero-description {
-      font-size: clamp(16px, 1.8vw, 19px);
-      color: var(--text-muted);
-      max-width: 680px;
-      margin-bottom: 36px;
-      font-weight: 400;
-    }
-
-    /* Glass Early Access Input */
-    .hero-form-box {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 6px 8px 6px 18px;
-      background: rgba(255, 255, 255, 0.05);
-      backdrop-filter: blur(28px);
-      -webkit-backdrop-filter: blur(28px);
-      border: 1px solid var(--glass-border);
-      border-radius: var(--radius-pill);
-      box-shadow: 0 16px 36px -10px rgba(0, 0, 0, 0.5);
-      max-width: 480px;
-      width: 100%;
-      margin-bottom: 48px;
-      transition: border-color 0.25s ease;
-    }
-
-    .hero-form-box:focus-within {
-      border-color: rgba(93, 232, 229, 0.5);
-      box-shadow: 0 16px 40px -10px rgba(93, 232, 229, 0.2);
-    }
-
-    .hero-input {
-      flex: 1;
-      background: transparent;
-      border: none;
-      outline: none;
-      color: var(--text-main);
-      font-family: var(--font-sans);
-      font-size: 14px;
-    }
-
-    .hero-input::placeholder {
-      color: var(--text-sub);
-    }
-
-    /* Stat Banner Row */
-    .stat-banner {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 18px;
-      width: 100%;
-      margin-bottom: 100px;
-    }
-
-    .stat-card {
-      padding: 24px;
-      text-align: left;
-    }
-
-    .stat-val {
-      font-size: 32px;
-      font-weight: 700;
-      letter-spacing: -0.03em;
-      margin-bottom: 4px;
-      font-family: var(--font-mono);
-      background: linear-gradient(135deg, #fff, var(--text-muted));
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }
-
-    .stat-label {
-      font-size: 12px;
-      color: var(--text-sub);
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      font-weight: 600;
-    }
-
-    /* Feature Grid */
-    .section-header {
-      text-align: center;
-      margin-bottom: 60px;
-    }
-
-    .section-tag {
-      font-family: var(--font-mono);
-      color: var(--accent-cyan);
-      font-size: 12px;
-      text-transform: uppercase;
-      letter-spacing: 0.1em;
-      margin-bottom: 12px;
-      display: inline-block;
-    }
-
-    .section-title {
-      font-family: var(--font-display);
-      font-size: clamp(28px, 3.5vw, 44px);
-      font-weight: 700;
-      letter-spacing: -0.03em;
-    }
-
-    .features-grid {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 24px;
-      margin-bottom: 110px;
-    }
-
-    .feature-card {
-      padding: 36px 30px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-    }
-
-    .feature-icon-box {
-      width: 48px;
-      height: 48px;
-      border-radius: var(--radius-sm);
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin-bottom: 24px;
-      box-shadow: 0 8px 16px -4px rgba(0, 0, 0, 0.3);
-    }
-
-    .feature-icon-box svg {
-      width: 24px;
-      height: 24px;
-      stroke: var(--accent-cyan);
-    }
-
-    .feature-title {
-      font-size: 19px;
-      font-weight: 600;
-      margin-bottom: 12px;
-      letter-spacing: -0.01em;
-    }
-
-    .feature-desc {
-      font-size: 14px;
-      color: var(--text-muted);
-      line-height: 1.6;
-    }
-
-    /* Interactive Live Spatial Telemetry Console */
-    .telemetry-section {
-      margin-bottom: 120px;
-    }
-
-    .telemetry-console {
-      padding: 36px;
-      display: g

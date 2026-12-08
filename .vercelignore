@@ -1,0 +1,7 @@
+.triage_workspace
+*.db
+*.db-*
+__pycache__
+.env
+.env.*
+!.env.example

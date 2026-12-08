@@ -91,6 +91,7 @@ import uvicorn
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
+    HTMLResponse,
     JSONResponse,
     PlainTextResponse,
     StreamingResponse,
@@ -130,9 +131,23 @@ class Settings:
 
     def __init__(self, env: dict[str, str] | None = None) -> None:
         e = env if env is not None else dict(os.environ)
-        self.DATABASE_URL: str = e.get("DATABASE_URL", "sqlite+aiosqlite:///./triage.db")
-        self.WORKSPACE_DIR: str = e.get("WORKSPACE_DIR", "./.triage_workspace")
+        # Serverless hosts (Vercel) only allow writes under /tmp and may freeze
+        # the process once a response is sent, so defaults change there.
+        self.SERVERLESS: bool = bool(e.get("VERCEL")) or e.get("SERVERLESS", "").lower() in {"1", "true", "yes"}
+        tmp_root = "/tmp" if self.SERVERLESS else "."
+        self.DATABASE_URL: str = e.get("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_root}/triage.db")
+        self.WORKSPACE_DIR: str = e.get("WORKSPACE_DIR", f"{tmp_root}/.triage_workspace")
         self.ENVIRONMENT: str = e.get("ENVIRONMENT", "development")
+        # Run analyses inside the request instead of a background task. Needed
+        # on serverless, where background work dies after the response.
+        self.SYNC_ANALYSES: bool = e.get(
+            "SYNC_ANALYSES", "true" if self.SERVERLESS else "false").lower() in {"1", "true", "yes"}
+        # GitHub snapshot fetching: the pipeline downloads the public repo
+        # (read-only) so claims are checked against real code and docs.
+        self.GITHUB_FETCH: bool = e.get("GITHUB_FETCH", "true").lower() in {"1", "true", "yes"}
+        self.GITHUB_TOKEN: str = e.get("GITHUB_TOKEN", "")  # optional, raises API rate limit
+        self.MAX_SNAPSHOT_MB: int = int(e.get("MAX_SNAPSHOT_MB", "60"))
+        self.ANALYSIS_RATE_PER_MINUTE: int = int(e.get("ANALYSIS_RATE_PER_MINUTE", "8"))
         # GitHub App (all optional; webhook signature required in production)
         self.GITHUB_WEBHOOK_SECRET: str = e.get("GITHUB_WEBHOOK_SECRET", "")
         self.GITHUB_APP_ID: str = e.get("GITHUB_APP_ID", "")
@@ -177,6 +192,12 @@ ENV_EXAMPLE = """\
 DATABASE_URL=sqlite+aiosqlite:///./triage.db            # or postgresql+asyncpg://user:pass@host/db
 WORKSPACE_DIR=./.triage_workspace
 ENVIRONMENT=development                                  # production enables strict checks
+# Repository snapshots (public GitHub repos are downloaded read-only)
+GITHUB_FETCH=true
+GITHUB_TOKEN=                                            # optional; raises the GitHub API rate limit
+MAX_SNAPSHOT_MB=60
+SYNC_ANALYSES=false                                      # true on serverless hosts (auto when VERCEL is set)
+ANALYSIS_RATE_PER_MINUTE=8                               # per-client cap on new analyses
 # GitHub App (never commit real values)
 GITHUB_WEBHOOK_SECRET=
 GITHUB_APP_ID=
@@ -370,6 +391,18 @@ class EvidenceDraft:
         ).hexdigest()[:32]
 
 
+def evidence_contribution(e: EvidenceDraft) -> float:
+    """How much one item moves a claim's confidence. Neutral items add
+    nothing; matches on plain English words count far less than matches on
+    identifiers or the exact file the report cites."""
+    if e.direction == "neutral":
+        return 0.0
+    direct = 1.0 if e.type in (EvidenceType.SOURCE_CODE, EvidenceType.TEST,
+                               EvidenceType.TEST_RESULT) else 0.7
+    spec = float(e.provenance.get("specificity", 1.0)) if e.provenance else 1.0
+    return round(e.reliability.weight * direct * spec, 4)
+
+
 @dataclass
 class EvidencePlan:
     claim_key: str
@@ -462,10 +495,15 @@ def safe_resolve_path(root: Path, rel: str) -> Path | None:
     try:
         p = (root / rel).resolve()
         root_r = root.resolve()
-        if not str(p).startswith(str(root_r)):
+        if p != root_r and not str(p).startswith(str(root_r) + os.sep):
             return None
-        if any(part.is_symlink() for part in (root / rel).absolute().parents):
-            return None
+        # Only links *inside* the snapshot matter; the root itself may live
+        # under a symlinked directory (e.g. /tmp -> /private/tmp on macOS).
+        cur = root
+        for part in Path(rel).parts:
+            cur = cur / part
+            if cur.is_symlink():
+                return None
         return p if p.exists() else None
     except OSError:
         return None
@@ -595,7 +633,7 @@ def hash_embedding(text: str, dim: int = 256) -> list[float]:
     import math
     vec = [0.0] * dim
     for tok in re.findall(r"[a-z0-9_]{3,}", (text or "").lower()):
-        h = int(hashlib.md5(tok.encode()).hexdigest(), 16)
+        h = int(hashlib.md5(tok.encode(), usedforsecurity=False).hexdigest(), 16)
         vec[h % dim] += 1.0 if (h >> 8) % 2 else -1.0
     norm = math.sqrt(sum(v * v for v in vec)) or 1.0
     return [v / norm for v in vec]
@@ -848,41 +886,85 @@ def new_id() -> str:
 class SnapshotIndex:
     """Read-only local repository index for evidence collection."""
 
-    def __init__(self, root: Path) -> None:
+    SEARCH_SUFFIXES = {".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".kt",
+                       ".rb", ".php", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".swift",
+                       ".md", ".rst", ".txt", ".json", ".yaml", ".yml", ".toml", ".cfg", ".ini"}
+    MAX_CACHE_BYTES = 64 * 1024 * 1024
+
+    def __init__(self, root: Path, *, ref: str | None = None,
+                 commits: list[dict] | None = None, tags: list[str] | None = None,
+                 source: str = "local") -> None:
         self.root = root
+        self.ref = ref                      # commit SHA the snapshot was taken at
+        self.source = source                # local | github
+        self._remote_commits = commits      # GitHub API history when there is no .git
+        self._remote_tags = tags
         self._files: list[Path] | None = None
+        self._lines: dict[Path, list[str]] = {}
+        self._cached_bytes = 0
+        self._static: list[EvidenceDraft] | None = None
+        self.history_error: str | None = None
 
     def files(self) -> list[Path]:
         if self._files is None:
-            skip = {".git", "node_modules", "__pycache__", ".venv", "dist", "build"}
-            self._files = [p for p in self.root.rglob("*")
-                           if p.is_file() and not (set(p.parts) & skip)
-                           and p.stat().st_size < 512_000][:5000]
+            skip = {".git", "node_modules", "__pycache__", ".venv", "dist", "build", "vendor"}
+            self._files = sorted(p for p in self.root.rglob("*")
+                                 if p.is_file() and not p.is_symlink()
+                                 and not (set(p.relative_to(self.root).parts) & skip)
+                                 and p.stat().st_size < 512_000)[:5000]
         return self._files
+
+    def lines(self, p: Path) -> list[str]:
+        """File lines, cached so repeated searches don't re-read the disk."""
+        cached = self._lines.get(p)
+        if cached is not None:
+            return cached
+        try:
+            text = p.read_text(errors="ignore")
+        except OSError:
+            return []
+        out = text.splitlines()
+        if self._cached_bytes + len(text) <= self.MAX_CACHE_BYTES:
+            self._lines[p] = out
+            self._cached_bytes += len(text)
+        return out
 
     def search(self, pattern: str, limit: int = 30) -> list[tuple[Path, int, str]]:
         out: list[tuple[Path, int, str]] = []
         rx = re.compile(pattern)
         for p in self.files():
-            if p.suffix not in {".py", ".js", ".ts", ".go", ".rs", ".java", ".md", ".json", ".yaml", ".yml", ".toml"}:
+            if p.suffix.lower() not in self.SEARCH_SUFFIXES:
                 continue
-            try:
-                for i, line in enumerate(p.read_text(errors="ignore").splitlines(), 1):
-                    if rx.search(line):
-                        out.append((p, i, line.strip()[:240]))
-                        if len(out) >= limit:
-                            return out
-            except OSError:
-                continue
+            for i, line in enumerate(self.lines(p), 1):
+                if rx.search(line):
+                    out.append((p, i, line.strip()[:240]))
+                    if len(out) >= limit:
+                        return out
         return out
 
     def find_file(self, rel: str) -> Path | None:
         return safe_resolve_path(self.root, rel)
 
+    def find_by_name(self, rel: str) -> list[Path]:
+        """Files sharing the basename of rel (to spot moved/renamed files)."""
+        name = Path(rel).name
+        return [p for p in self.files() if p.name == name][:5]
+
     def test_files(self) -> list[Path]:
-        return [p for p in self.files() if "test" in p.name.lower()][:20]
+        code = self.SEARCH_SUFFIXES - {".md", ".rst", ".txt", ".json", ".yaml", ".yml", ".toml", ".cfg", ".ini"}
+        return [p for p in self.files() if "test" in p.name.lower() and p.suffix.lower() in code][:40]
+
+    def static_findings(self) -> list[EvidenceDraft]:
+        if self._static is None:
+            self._static = static_analysis(self)
+        return self._static
+
+    def tags(self) -> list[str] | None:
+        return self._remote_tags
 
     def git_log(self, limit: int = 20) -> list[dict]:
+        if self._remote_commits is not None:
+            return self._remote_commits[:limit]
         if not (self.root / ".git").exists():
             return []
         try:
@@ -924,7 +1006,8 @@ def static_analysis(index: SnapshotIndex) -> list[EvidenceDraft]:
                 source_ref=f"static://{rule_id}@{path.relative_to(index.root)}:{ln}",
                 claim_key="", reliability=Reliability.SECONDARY,
                 file_path=str(path.relative_to(index.root)), line_start=ln,
-                direction="neutral", provenance={"rule": rule_id, "tool": "builtin-static"}))
+                direction="neutral", provenance={"rule": rule_id, "tool": "builtin-static",
+                                                 "specificity": 0.3}))
     return out
 
 
@@ -950,6 +1033,8 @@ class PipelineContext:
     limitations: list[str] = field(default_factory=list)
     security_escalation: bool = False
     security_reason: str | None = None
+    pr_files: list[dict] | None = None   # set for pull requests fetched from GitHub
+    snapshot: dict = field(default_factory=dict)  # where the evidence came from
 
     def row_key(self, claim_key: str) -> str:
         """Analysis-scoped deterministic DB id.
@@ -1072,7 +1157,13 @@ class ClaimExtractionAgent(BaseAgent):
     def _heuristic(self, title: str, body: str) -> list[dict]:
         text = f"{title}\n{body or ''}"
         # Split on paragraphs / bullets into atomic statements.
-        parts = [p.strip(" -*\n") for p in re.split(r"\n\s*\n|\n\s*[-*]\s+", body or "") if len(p.strip()) >= 12]
+        cleaned = re.sub(r"```.*?```", " ", body or "", flags=re.DOTALL)       # code blocks
+        cleaned = re.sub(r"<!--.*?-->", " ", cleaned, flags=re.DOTALL)         # template comments
+        cleaned = "\n".join(ln for ln in cleaned.splitlines()
+                            if not re.match(r"\s*(\||#{1,6}\s|>|\[[ xX]\])", ln))  # tables, headings, quotes
+        parts = [p.strip(" -*\n") for p in re.split(r"\n\s*\n|\n\s*[-*]\s+|\n\s*\d+[.)]\s+", cleaned)]
+        parts = [re.sub(r"\s+", " ", p) for p in parts
+                 if len(p.split()) >= 5 and not p.rstrip().endswith(":")]
         parts = parts or ([title] if title else [])
         out = []
         ver = re.search(r"\bversion\s*[:=]?\s*(\d+\.\d+(?:\.\d+)?)", text, re.IGNORECASE)
@@ -1093,7 +1184,7 @@ class ClaimExtractionAgent(BaseAgent):
                 kind = ClaimKind.DOCUMENTATION
             out.append({
                 "ordinal": i, "statement": p[:400], "kind": kind.value,
-                "file_path": next((x for x in paths if any(x in pp for pp in paths)), paths[0] if paths else None),
+                "file_path": next((x for x in paths if x in p), paths[0] if paths else None),
                 "version": ver.group(1) if ver else None,
                 "reproduction_command": cmds[0] if cmds else None,
                 "expected_result": exp.group(1).strip() if exp else None,
@@ -1143,9 +1234,22 @@ class ContextResolutionAgent(BaseAgent):
         """Resolve the analyzed commit. NEVER assumes HEAD blindly; maps the
         reported version to the best matching local ref."""
         t0 = time.perf_counter()
-        analysis_commit = None
+        analysis_commit = index.ref if index is not None else None
         version_tag = None
-        if index is not None and (index.root / ".git").exists():
+        if index is not None and index.tags() is not None:
+            # GitHub snapshot: the analyzed commit is the default branch head;
+            # record which release tag matches the reported version, if any.
+            want = (reported_version or "").lstrip("v")
+            version_tag = next((t for t in index.tags() if want and t.lstrip("v") == want), None)
+            if reported_version and version_tag is None:
+                self.ctx.limitations.append(
+                    f"no release tag matches reported version {reported_version}; "
+                    "evidence comes from the default branch")
+            elif version_tag:
+                self.ctx.limitations.append(
+                    f"reported version {reported_version} is tagged {version_tag}; evidence "
+                    "comes from the default branch, which may differ from that release")
+        elif index is not None and (index.root / ".git").exists():
             try:
                 tags_out = subprocess.run(
                     ["git", "-C", str(index.root), "tag", "--list"],
@@ -1208,6 +1312,8 @@ class RepositoryResearchAgent(BaseAgent):
                                        duration_ms=(time.perf_counter() - started) * 1000))
             return out
         terms = self._terms(claim)
+        if self.ctx.pr_files is not None:
+            out.append(self._pr_scan(claim, terms))
         for etype in plan.kinds:
             t0 = time.perf_counter()
             try:
@@ -1220,7 +1326,9 @@ class RepositoryResearchAgent(BaseAgent):
                 elif etype == EvidenceType.DOCUMENTATION:
                     out.append(self._doc_scan(claim, index, terms))
                 elif etype == EvidenceType.STATIC_ANALYSIS:
-                    items = [e for e in static_analysis(index) if self._relevant(e, terms)]
+                    from dataclasses import replace as _dc_replace
+                    items = [_dc_replace(e, claim_key=claim.key)
+                             for e in index.static_findings() if self._relevant(e, terms)]
                     out.append(CollectorResult(claim.key, "static_analysis", items,
                                                duration_ms=(time.perf_counter() - t0) * 1000))
                 elif etype in (EvidenceType.BENCHMARK, EvidenceType.CI_LOG, EvidenceType.TEST_RESULT):
@@ -1232,16 +1340,48 @@ class RepositoryResearchAgent(BaseAgent):
                                            duration_ms=(time.perf_counter() - t0) * 1000))
         return out
 
+    STOPWORDS = {
+        "this", "that", "with", "when", "should", "return", "returns", "function", "from",
+        "have", "there", "their", "which", "would", "could", "about", "after", "before",
+        "instead", "because", "error", "issue", "using", "version", "expected", "observed",
+        "actual", "steps", "reproduce", "into", "also", "does", "doesn", "then", "than",
+        "only", "some", "were", "been", "being", "what", "where", "while", "fails", "works",
+        "same", "request", "response", "line", "file", "most", "recent", "call", "last",
+        "traceback", "environment", "python", "locally", "says", "must", "rejected", "regression",
+    }
+
     def _terms(self, claim: ClaimDraft) -> list[str]:
-        terms = set()
+        """Search terms ranked by how code-like they are: explicit symbols and
+        file stems first, then identifiers (snake_case, CamelCase, dotted,
+        backticked), then plain words. Common English words are dropped."""
+        ranked: list[tuple[int, str]] = []
         if claim.symbol:
-            terms.add(claim.symbol)
+            ranked.append((0, claim.symbol))
         if claim.file_path:
-            terms.add(claim.file_path)
+            ranked.append((0, Path(claim.file_path).stem))
+        for t in re.findall(r"`([^`\n]{3,60})`", claim.statement):
+            for part in re.findall(r"[A-Za-z_][A-Za-z0-9_.]{2,}", t):
+                ranked.append((1, part))
         for t in re.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}", claim.statement):
-            if t.lower() not in {"this", "that", "with", "when", "should", "return", "returns", "function"}:
-                terms.add(t)
-        return sorted(terms)[:8]
+            if t.lower() in self.STOPWORDS:
+                continue
+            code_like = "_" in t or re.search(r"[a-z][A-Z]", t) or re.search(r"\d", t)
+            ranked.append((2 if code_like else 3, t))
+        seen: set[str] = set()
+        out: list[str] = []
+        self._rank: dict[str, int] = getattr(self, "_rank", {})
+        for rank, t in sorted(ranked, key=lambda x: x[0]):
+            if t.lower() not in seen:
+                seen.add(t.lower())
+                out.append(t)
+                self._rank[t] = rank
+        return out[:8]
+
+    def specificity(self, term: str, hits: int) -> float:
+        """1.0 for cited symbols/files, lower for identifiers, low for plain
+        words; and lower again when the term matches all over the repo."""
+        base = {0: 1.0, 1: 0.8, 2: 0.45}.get(getattr(self, "_rank", {}).get(term, 3), 0.12)
+        return round(base * (0.5 if hits >= 6 else 1.0), 3)
 
     def _source_scan(self, claim: ClaimDraft, index: SnapshotIndex, terms: list[str]) -> CollectorResult:
         t0 = time.perf_counter()
@@ -1249,24 +1389,49 @@ class RepositoryResearchAgent(BaseAgent):
         if claim.file_path:
             f = index.find_file(claim.file_path)
             if f:
-                try:
-                    body = f.read_text(errors="ignore")
+                body_lines = index.lines(f)
+                items.append(EvidenceDraft(
+                    type=EvidenceType.SOURCE_CODE, title=f"Referenced file: {claim.file_path}",
+                    summary=f"file exists in snapshot ({len(body_lines)} lines)",
+                    source_ref=f"repo://{claim.file_path}", claim_key=claim.key,
+                    reliability=Reliability.PRIMARY, file_path=claim.file_path,
+                    content="\n".join(body_lines)[:4000], provenance={"collector": "source_scan"}))
+                # Check a reported line number against the real file length.
+                m = re.search(re.escape(Path(claim.file_path).name) + r"\"?,?\s*(?:line\s*|:)(\d+)",
+                              claim.statement)
+                if m and int(m.group(1)) > len(body_lines):
                     items.append(EvidenceDraft(
-                        type=EvidenceType.SOURCE_CODE, title=f"Referenced file: {claim.file_path}",
-                        summary=f"file exists in snapshot ({len(body.splitlines())} lines)",
+                        type=EvidenceType.SOURCE_CODE,
+                        title=f"Line {m.group(1)} does not exist in {claim.file_path}",
+                        summary=f"file has only {len(body_lines)} lines at the analyzed ref",
                         source_ref=f"repo://{claim.file_path}", claim_key=claim.key,
                         reliability=Reliability.PRIMARY, file_path=claim.file_path,
-                        content=body[:4000], provenance={"collector": "source_scan"}))
-                except OSError:
-                    pass
+                        direction="contradicting", provenance={"collector": "source_scan"}))
+            else:
+                moved = index.find_by_name(claim.file_path)
+                hint = (", but a file with the same name exists at "
+                        + ", ".join(str(p.relative_to(index.root)) for p in moved)) if moved else ""
+                items.append(EvidenceDraft(
+                    type=EvidenceType.SOURCE_CODE,
+                    title=f"Referenced file not found: {claim.file_path}",
+                    summary="the path cited in the report is absent from the analyzed snapshot" + hint,
+                    source_ref=f"repo://{claim.file_path}", claim_key=claim.key,
+                    reliability=Reliability.PRIMARY, file_path=claim.file_path,
+                    direction="contradicting",
+                    provenance={"collector": "source_scan", "check": "path_exists"}))
         for term in terms[:4]:
-            for path, ln, line in index.search(re.escape(term), limit=6):
+            hits = [h for h in index.search(re.escape(term), limit=6)
+                    if not (claim.file_path and str(h[0].relative_to(index.root)) == claim.file_path
+                            and term == Path(claim.file_path).stem)]
+            spec = self.specificity(term, len(hits))
+            for path, ln, line in hits[: (6 if spec >= 0.4 else 2)]:
                 rel = str(path.relative_to(index.root))
                 items.append(EvidenceDraft(
                     type=EvidenceType.SOURCE_CODE, title=f"Source match: '{term}'",
                     summary=line[:200], source_ref=f"repo://{rel}:{ln}", claim_key=claim.key,
                     reliability=Reliability.PRIMARY, file_path=rel, line_start=ln,
-                    content=line, provenance={"collector": "source_scan", "term": term}))
+                    content=line, provenance={"collector": "source_scan", "term": term,
+                                              "specificity": spec}))
         items = python_fallback_dedup(
             [{"text": i.summary, "item": i, "embedding": hash_embedding(i.summary)} for i in items])
         items = [d["item"] for d in items][: self.ctx.settings.ANALYSIS_MAX_EVIDENCE]
@@ -1279,16 +1444,16 @@ class RepositoryResearchAgent(BaseAgent):
         for tf in index.test_files():
             rel = str(tf.relative_to(index.root))
             hit = None
+            hit_term = ""
             for term in terms:
-                try:
-                    for i, line in enumerate(tf.read_text(errors="ignore").splitlines(), 1):
-                        if term in line:
-                            hit = (i, line.strip()[:200])
-                            break
-                except OSError:
-                    continue
+                for i, line in enumerate(index.lines(tf), 1):
+                    if term in line:
+                        hit, hit_term = (i, line.strip()[:200]), term
+                        break
                 if hit:
                     break
+            if not hit and len(items) >= 3:
+                continue  # unrelated test files add noise, keep only a few
             items.append(EvidenceDraft(
                 type=EvidenceType.TEST,
                 title=f"Related test file: {rel}" + (f" (match @L{hit[0]})" if hit else ""),
@@ -1297,7 +1462,8 @@ class RepositoryResearchAgent(BaseAgent):
                 reliability=Reliability.SECONDARY, file_path=rel,
                 line_start=hit[0] if hit else None,
                 direction="supporting" if hit else "neutral",
-                provenance={"collector": "test_scan"}))
+                provenance={"collector": "test_scan",
+                            "specificity": self.specificity(hit_term, 1) if hit else 0.0}))
         return CollectorResult(claim.key, "test_scan", items[:10],
                                duration_ms=(time.perf_counter() - t0) * 1000)
 
@@ -1306,14 +1472,15 @@ class RepositoryResearchAgent(BaseAgent):
         items: list[EvidenceDraft] = []
         for row in index.git_log(30):
             low = row["subject"].lower()
-            if any(t.lower() in low for t in terms) or any(
-                    w in low for w in ("fix", "bug", "regress")):
+            term = next((t for t in terms if t.lower() in low), None)
+            if term:
                 items.append(EvidenceDraft(
                     type=EvidenceType.COMMIT, title=f"Commit: {row['subject']}",
                     summary=f"{row['sha'][:10]} by {row['author']} on {row['date']}",
                     source_ref=f"git://{row['sha']}", claim_key=claim.key,
                     reliability=Reliability.SECONDARY, commit_sha=row["sha"],
-                    provenance={"collector": "git_history"}))
+                    provenance={"collector": "git_history", "term": term,
+                                "specificity": self.specificity(term, 1)}))
         return CollectorResult(claim.key, "git_history", items[:10],
                                duration_ms=(time.perf_counter() - t0) * 1000)
 
@@ -1324,21 +1491,60 @@ class RepositoryResearchAgent(BaseAgent):
             if p.suffix not in {".md", ".rst", ".txt"}:
                 continue
             rel = str(p.relative_to(index.root))
-            try:
-                for i, line in enumerate(p.read_text(errors="ignore").splitlines(), 1):
-                    if any(t in line for t in terms):
-                        items.append(EvidenceDraft(
-                            type=EvidenceType.DOCUMENTATION, title=f"Docs: {rel}:{i}",
-                            summary=line.strip()[:200], source_ref=f"repo://{rel}:{i}",
-                            claim_key=claim.key, reliability=Reliability.SECONDARY,
-                            file_path=rel, line_start=i,
-                            provenance={"collector": "doc_scan"}))
-                        if len(items) >= 8:
-                            return CollectorResult(claim.key, "doc_scan", items,
-                                                   duration_ms=(time.perf_counter() - t0) * 1000)
-            except OSError:
-                continue
+            for i, line in enumerate(index.lines(p), 1):
+                term = next((t for t in terms if t in line), None)
+                if term:
+                    items.append(EvidenceDraft(
+                        type=EvidenceType.DOCUMENTATION, title=f"Docs: {rel}:{i}",
+                        summary=line.strip()[:200], source_ref=f"repo://{rel}:{i}",
+                        claim_key=claim.key, reliability=Reliability.SECONDARY,
+                        file_path=rel, line_start=i,
+                        provenance={"collector": "doc_scan", "term": term,
+                                    "specificity": self.specificity(term, 1)}))
+                    if len(items) >= 8:
+                        return CollectorResult(claim.key, "doc_scan", items,
+                                               duration_ms=(time.perf_counter() - t0) * 1000)
         return CollectorResult(claim.key, "doc_scan", items,
+                               duration_ms=(time.perf_counter() - t0) * 1000)
+
+    def _pr_scan(self, claim: ClaimDraft, terms: list[str]) -> CollectorResult:
+        """For pull requests: does the diff touch what the description claims?"""
+        t0 = time.perf_counter()
+        files = self.ctx.pr_files or []
+        names = [f.get("filename", "") for f in files]
+        items: list[EvidenceDraft] = []
+        if claim.file_path:
+            touched = [n for n in names if n == claim.file_path or n.endswith("/" + claim.file_path)]
+            if touched:
+                f = next(x for x in files if x.get("filename") == touched[0])
+                items.append(EvidenceDraft(
+                    type=EvidenceType.COMMIT, title=f"PR diff modifies {touched[0]}",
+                    summary=f"{f.get('status')}: +{f.get('additions', 0)} / -{f.get('deletions', 0)}",
+                    source_ref=f"pr://{touched[0]}", claim_key=claim.key,
+                    reliability=Reliability.PRIMARY, file_path=touched[0],
+                    provenance={"collector": "pr_diff"}))
+            elif names:
+                items.append(EvidenceDraft(
+                    type=EvidenceType.COMMIT,
+                    title=f"PR description cites {claim.file_path}, but the diff does not touch it",
+                    summary=f"changed files: {', '.join(names[:6])}" + (" …" if len(names) > 6 else ""),
+                    source_ref="pr://files", claim_key=claim.key,
+                    reliability=Reliability.PRIMARY, direction="contradicting",
+                    provenance={"collector": "pr_diff", "check": "file_in_diff"}))
+        for f in files:
+            patch = f.get("patch") or ""
+            name = f.get("filename", "")
+            hit = next((t for t in terms if t in patch or t in name), None)
+            if hit:
+                items.append(EvidenceDraft(
+                    type=EvidenceType.COMMIT, title=f"PR change in {name} mentions '{hit}'",
+                    summary=f"{f.get('status')}: +{f.get('additions', 0)} / -{f.get('deletions', 0)}",
+                    source_ref=f"pr://{name}", claim_key=claim.key,
+                    reliability=Reliability.PRIMARY, file_path=name,
+                    provenance={"collector": "pr_diff", "term": hit}))
+            if len(items) >= 6:
+                break
+        return CollectorResult(claim.key, "pr_diff", items,
                                duration_ms=(time.perf_counter() - t0) * 1000)
 
     def _relevant(self, e: EvidenceDraft, terms: list[str]) -> bool:
@@ -1454,8 +1660,10 @@ class SynthesisAgent(BaseAgent):
             overall = "claims_supported"
         elif counts.get("contradicted"):
             overall = "claims_disputed"
-        elif counts.get("partially_supported"):
+        elif counts.get("partially_supported") or counts.get("version_specific"):
             overall = "claims_partially_supported"
+        elif counts.get("requires_maintainer_review"):
+            overall = "maintainer_review_required"
         else:
             overall = "insufficient_evidence"
         bands = [v.confidence_score for v in verdicts] or [0.0]
@@ -1521,6 +1729,209 @@ class MaintainerResponseAgent(BaseAgent):
 
 
 # ============================================================================
+# 8b. GITHUB SOURCE — read-only snapshot + metadata for public repositories.
+# ============================================================================
+
+REPO_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}")
+GITHUB_URL_RE = re.compile(
+    r"^https?://(?:www\.)?github\.com/([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})"
+    r"(?:/(issues|pull)/(\d{1,9}))?/?(?:[?#].*)?$")
+
+
+class GitHubError(Exception):
+    pass
+
+
+_SNAPSHOT_LOCKS: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+_SNAPSHOT_CACHE: dict[str, tuple[float, SnapshotIndex]] = {}
+
+
+class GitHubSource:
+    """Fetches public repository data from GitHub, read-only.
+
+    Hosts are fixed (api.github.com, codeload.github.com) and the repository
+    name is validated before any request, so user input can't redirect the
+    fetch elsewhere (no SSRF). Tarballs are size-capped while streaming and
+    extracted with path, link and size checks."""
+
+    API = "https://api.github.com"
+    CODELOAD = "https://codeload.github.com"
+
+    def __init__(self, settings: Settings) -> None:
+        self.s = settings
+
+    def _headers(self) -> dict[str, str]:
+        h = {"Accept": "application/vnd.github+json", "User-Agent": "evidence-triage",
+             "X-GitHub-Api-Version": "2022-11-28"}
+        if self.s.GITHUB_TOKEN:
+            h["Authorization"] = f"Bearer {self.s.GITHUB_TOKEN}"
+        return h
+
+    @staticmethod
+    def check_repo(full_name: str) -> str:
+        if not REPO_RE.fullmatch(full_name or "") or ".." in full_name:
+            raise GitHubError("repository must look like owner/name")
+        return full_name
+
+    async def _get(self, client: httpx.AsyncClient, path: str, **params) -> Any:
+        r = await client.get(f"{self.API}{path}", headers=self._headers(), params=params or None)
+        if r.status_code == 404:
+            raise GitHubError("not found on GitHub (private repositories are not supported)")
+        if r.status_code in (403, 429):
+            raise GitHubError("GitHub API rate limit reached; try again later")
+        r.raise_for_status()
+        return r.json()
+
+    async def subject(self, full_name: str, number: int) -> dict:
+        """Issue or pull request title/body/type (+ changed files for PRs)."""
+        self.check_repo(full_name)
+        async with httpx.AsyncClient(timeout=15) as client:
+            issue = await self._get(client, f"/repos/{full_name}/issues/{int(number)}")
+            out = {"title": (issue.get("title") or "")[:300], "body": (issue.get("body") or "")[:60_000],
+                   "subject_type": "pull_request" if issue.get("pull_request") else "issue",
+                   "state": issue.get("state"), "html_url": issue.get("html_url")}
+            if out["subject_type"] == "pull_request":
+                files = await self._get(client, f"/repos/{full_name}/pulls/{int(number)}/files",
+                                        per_page=100)
+                out["pr_files"] = [{"filename": f.get("filename", ""), "status": f.get("status"),
+                                    "additions": f.get("additions", 0),
+                                    "deletions": f.get("deletions", 0),
+                                    "patch": (f.get("patch") or "")[:20_000]} for f in files]
+        return out
+
+    async def history(self, full_name: str, ref: str) -> tuple[list[dict], list[str]]:
+        async with httpx.AsyncClient(timeout=15) as client:
+            commits = await self._get(client, f"/repos/{full_name}/commits", sha=ref, per_page=50)
+            try:
+                tags = [t.get("name", "") for t in
+                        await self._get(client, f"/repos/{full_name}/tags", per_page=100)]
+            except GitHubError:
+                tags = []
+        rows = [{"sha": c.get("sha", ""), "author": (c.get("commit", {}).get("author") or {}).get("name", ""),
+                 "date": (c.get("commit", {}).get("author") or {}).get("date", ""),
+                 "subject": (c.get("commit", {}).get("message") or "").splitlines()[0][:200]
+                 if c.get("commit", {}).get("message") else ""} for c in commits]
+        return rows, tags
+
+    SNAPSHOT_TTL = 600  # seconds a downloaded default-branch snapshot is reused
+
+    async def snapshot(self, full_name: str) -> SnapshotIndex:
+        """Download and index the default branch.
+
+        The tarball comes from codeload.github.com, which doesn't count
+        against the REST API rate limit; the commit SHA is read from the
+        archive's pax header. Commit history and tags need the API, so they
+        are optional: when the API refuses, the check continues without them
+        and says so in its limitations."""
+        key = full_name.lower()
+        async with _SNAPSHOT_LOCKS[key]:
+            hit = _SNAPSHOT_CACHE.get(key)
+            if hit and time.monotonic() - hit[0] < self.SNAPSHOT_TTL and hit[1].root.exists():
+                return hit[1]
+            index = await self._download(full_name)
+            if hit:
+                shutil.rmtree(hit[1].root, ignore_errors=True)
+            _SNAPSHOT_CACHE[key] = (time.monotonic(), index)
+            # Keep at most 4 snapshots on disk (serverless /tmp is small).
+            # Analyses already holding an evicted index finish from memory or
+            # degrade to fewer matches; they never read outside the root.
+            for old_key, (_, old_index) in sorted(_SNAPSHOT_CACHE.items(), key=lambda kv: kv[1][0])[:-4]:
+                _SNAPSHOT_CACHE.pop(old_key, None)
+                shutil.rmtree(old_index.root, ignore_errors=True)
+            return index
+
+    async def _download(self, full_name: str) -> SnapshotIndex:
+        import tempfile
+
+        self.check_repo(full_name)
+        base = Path(self.s.WORKSPACE_DIR) / "snapshots"
+        base.mkdir(parents=True, exist_ok=True)
+        cap = self.s.MAX_SNAPSHOT_MB * 1024 * 1024
+        with tempfile.NamedTemporaryFile(dir=str(base), suffix=".tgz", delete=False) as tmp:
+            tmp_path = Path(tmp.name)
+        try:
+            got = 0
+            async with httpx.AsyncClient(timeout=45, follow_redirects=False) as client:
+                async with client.stream("GET", f"{self.CODELOAD}/{full_name}/tar.gz/HEAD",
+                                         headers={"User-Agent": "evidence-triage"}) as r:
+                    if r.status_code == 404:
+                        raise GitHubError("repository not found (private repositories are not supported)")
+                    if r.status_code != 200:
+                        raise GitHubError(f"snapshot download failed (HTTP {r.status_code})")
+                    with open(tmp_path, "wb") as fh:
+                        async for chunk in r.aiter_bytes():
+                            got += len(chunk)
+                            if got > cap:
+                                raise GitHubError(
+                                    f"repository archive is larger than {self.s.MAX_SNAPSHOT_MB} MB")
+                            fh.write(chunk)
+            work = Path(tempfile.mkdtemp(dir=str(base), prefix="x-"))
+            try:
+                sha = await asyncio.to_thread(self._extract, tmp_path, work)
+            except Exception:
+                shutil.rmtree(work, ignore_errors=True)
+                raise GitHubError("repository archive could not be read") from None
+        finally:
+            tmp_path.unlink(missing_ok=True)
+        safe = full_name.replace("/", "__")
+        root = base / f"{safe}@{(sha or 'head')[:12]}-{int(time.time())}"
+        work.rename(root)
+        commits: list[dict] = []
+        tags: list[str] = []
+        history_error: str | None = None
+        try:
+            commits, tags = await self.history(full_name, sha or "HEAD")
+        except Exception as exc:
+            history_error = str(exc)[:120] if isinstance(exc, GitHubError) else type(exc).__name__
+        index = SnapshotIndex(root, ref=sha or (commits[0]["sha"] if commits else None),
+                              commits=commits, tags=None if history_error else tags,
+                              source="github")
+        index.history_error = history_error
+        return index
+
+    @staticmethod
+    def _extract(archive: Path, root: Path) -> str | None:
+        """Safe extraction: regular files only, no links, no absolute or
+        parent paths, size and count caps. Returns the commit SHA that
+        git-archive records in the pax global header."""
+        import tarfile
+        keep_suffixes = SnapshotIndex.SEARCH_SUFFIXES | {""}
+        root_r = root.resolve()
+        count = 0
+        with tarfile.open(archive, "r:gz") as tf:
+            for m in tf:
+                if not m.isfile() or m.size > 512_000:
+                    continue  # skips links, devices, dirs and big blobs
+                parts = Path(m.name).parts[1:]  # drop "<repo>-<ref>/" prefix
+                if not parts or any(p in ("..", "") or p.startswith("/") for p in parts):
+                    continue
+                rel = Path(*parts)
+                if rel.suffix.lower() not in keep_suffixes:
+                    continue
+                dest = (root / rel).resolve()
+                if not str(dest).startswith(str(root_r) + os.sep):
+                    continue
+                src = tf.extractfile(m)
+                if src is None:
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with open(dest, "wb") as fh:
+                    shutil.copyfileobj(src, fh)
+                count += 1
+                if count >= 8000:
+                    break
+            sha = (tf.pax_headers or {}).get("comment", "")
+        return sha if re.fullmatch(r"[0-9a-f]{40}", sha or "") else None
+
+
+def parse_github_url(url: str) -> tuple[str, int | None] | None:
+    m = GITHUB_URL_RE.match((url or "").strip())
+    if not m:
+        return None
+    return m.group(1).removesuffix(".git"), (int(m.group(3)) if m.group(3) else None)
+
+
+# ============================================================================
 # 9. ORCHESTRATOR — 11 phases, checkpointed, budget-capped, fully traced.
 # ============================================================================
 
@@ -1553,12 +1964,27 @@ class Orchestrator:
                 repo = await session.get(RepositoryRow, job.repository_id)
                 if job.state == "completed":
                     return "completed"
-            index = self._index_for(repo)
+            async with self.sessions() as session:
+                running = await session.get(AnalysisJob, analysis_id)
+                running.state = "running"
+                await session.commit()
+            limitations: list[str] = []
+            snapshot_meta: dict = {}
+            index = await self._index_for(repo, limitations, snapshot_meta)
             ctx = PipelineContext(
                 analysis_id=analysis_id, repository=repo.full_name, settings=self.s,
                 session_factory=self.sessions, gateway=self.gateway, bend=self.bend,
                 index=index,
                 budget=BudgetTracker(self.s.ANALYSIS_MAX_LLM_CALLS, self.s.ANALYSIS_MAX_COST_USD))
+            ctx.limitations.extend(limitations)
+            ctx.snapshot = snapshot_meta
+            if (job.subject_type == "pull_request" and job.subject_number
+                    and index is not None and index.source == "github"):
+                try:
+                    data = await GitHubSource(self.s).subject(repo.full_name, job.subject_number)
+                    ctx.pr_files = data.get("pr_files") or []
+                except Exception as exc:
+                    ctx.limitations.append(f"could not read PR diff: {str(exc)[:120]}")
 
             state: dict[str, Any] = {}
 
@@ -1692,13 +2118,23 @@ class Orchestrator:
                                    "missing_evidence": self._missing_for(c, results)})
             for r in results.get(c.key, []):
                 for e in r.evidence_items:
-                    direct = 1.0 if e.type in (EvidenceType.SOURCE_CODE, EvidenceType.TEST,
-                                               EvidenceType.TEST_RESULT) else 0.7
-                    contribution = round(e.reliability.weight * direct, 4)
+                    contribution = evidence_contribution(e)
                     evidence_payload.append({
                         "evidence_id": e.content_hash[:16], "claim_id": c.key,
                         "type": e.type.value, "reliability": e.reliability.value,
                         "direction": e.direction, "confidence_contribution": contribution})
+        # Only the strongest few supporting items per claim count, so a pile
+        # of weak keyword hits can't add up to "high". Contradicting items are
+        # all kept and fold last, so later matches can't wash them out (both
+        # engines receive the same payload and ordering).
+        by_claim: dict[str, list[dict]] = defaultdict(list)
+        for item in evidence_payload:
+            by_claim[item["claim_id"]].append(item)
+        evidence_payload = []
+        for items in by_claim.values():
+            sup = sorted((x for x in items if x["direction"] == "supporting"),
+                         key=lambda x: -x["confidence_contribution"])[:6]
+            evidence_payload += sup + [x for x in items if x["direction"] == "contradicting"]
         response = await ctx.bend.run_aggregate(claims_payload, evidence_payload)
         response["contradictions"] = contradictions
         response["engine_used"] = ctx.bend.engine_used
@@ -1729,7 +2165,7 @@ class Orchestrator:
             contradictions = int(agg.get("contradictions", 0))
             # Deterministic status assignment from evidence shape.
             status, action, review = self._status_for(c, evidence_n, contradictions,
-                                                      missing, verification)
+                                                      missing, verification, score)
             v = ClaimVerdict(claim_key=c.key, claim_id=ctx.row_key(c.key),
                              statement=c.statement,
                              status=status, confidence_score=score,
@@ -1755,26 +2191,32 @@ class Orchestrator:
         return (verdicts,)
 
     def _status_for(self, claim: ClaimDraft, evidence_n: int, contradictions: int,
-                    missing: list[str], verification: dict) -> tuple[ClaimStatus, str, bool]:
+                    missing: list[str], verification: dict,
+                    score: float = 1.0) -> tuple[ClaimStatus, str, bool]:
         sec = verification.get("security", {})
         if sec.get("escalation_required") and claim.kind == ClaimKind.SECURITY:
             return ClaimStatus.REVIEW, "escalate to maintainers for security review", True
-        if contradictions >= 2:
+        if contradictions >= 2 or (contradictions >= 1 and score < 0.35):
             return ClaimStatus.CONTRADICTED, "review contradicting evidence manually", True
         if claim.kind == ClaimKind.REPRODUCTION and evidence_n == 0:
             return ClaimStatus.NOT_REPRODUCED, "request reproduction steps or logs", True
         if evidence_n == 0:
             return ClaimStatus.INSUFFICIENT, "request missing evidence: " + "; ".join(missing[:2]), True
-        if claim.uncertain or (claim.expected_result and claim.observed_result
-                               and claim.expected_result.strip().lower()
-                               == claim.observed_result.strip().lower()):
+        if (claim.expected_result and claim.observed_result
+                and claim.expected_result.strip().lower() == claim.observed_result.strip().lower()):
             return ClaimStatus.REVIEW, "self-inconsistent report; verify with reporter", True
-        if evidence_n >= 2 and contradictions == 0:
+        if score < 0.35:
+            return (ClaimStatus.INSUFFICIENT,
+                    "only weak, keyword-level matches; ask for the file, function or a reproduction", True)
+        if evidence_n >= 2 and contradictions == 0 and score >= 0.7 and not claim.uncertain:
             return ClaimStatus.CONFIRMED, "attach evidence to a maintainer reply", False
         if contradictions == 1:
             return ClaimStatus.PARTIAL, "present both sides to maintainers", True
         if claim.version:
             return ClaimStatus.VERSION_SPECIFIC, "confirm behavior on the reported version", False
+        if claim.uncertain:
+            return (ClaimStatus.PARTIAL,
+                    "related code found, but the report has no reproduction steps", False)
         return ClaimStatus.PARTIAL, "collect more evidence", False
 
     async def _p_synthesis(self, ctx: PipelineContext, claims: list[ClaimDraft],
@@ -1805,6 +2247,7 @@ class Orchestrator:
                            "assesses author identity. Maintainers make all decisions."),
             "pipeline_trace": ctx.trace,
             "bend_engine": ctx.bend.engine_used,
+            "snapshot": ctx.snapshot,
             "markdown": md,
         }
         async with self.sessions() as session:
@@ -1855,11 +2298,31 @@ class Orchestrator:
 
     # -- helpers ------------------------------------------------------------
 
-    def _index_for(self, repo: RepositoryRow) -> SnapshotIndex | None:
+    async def _index_for(self, repo: RepositoryRow, limitations: list[str],
+                         meta: dict) -> SnapshotIndex | None:
         path = repo.local_path or self.s.LOCAL_REPO_PATH
         if path and Path(path).exists():
+            meta.update({"source": "local", "path_name": Path(path).name})
             return SnapshotIndex(Path(path))
-        return None
+        if not self.s.GITHUB_FETCH:
+            limitations.append("no repository snapshot configured (GITHUB_FETCH=false)")
+            return None
+        t0 = time.perf_counter()
+        try:
+            index = await GitHubSource(self.s).snapshot(repo.full_name)
+            meta.update({"source": "github", "commit": index.ref,
+                         "files_indexed": len(index.files()),
+                         "fetch_ms": round((time.perf_counter() - t0) * 1000, 1)})
+            if index.history_error:
+                limitations.append("commit history and release tags unavailable "
+                                   f"({index.history_error}); code and docs were still checked")
+            return index
+        except Exception as exc:
+            msg = str(exc)[:160] if isinstance(exc, GitHubError) else type(exc).__name__
+            log.warning("snapshot failed for %s: %s", repo.full_name, scrub_secrets(str(exc)))
+            limitations.append(f"repository snapshot unavailable: {msg}")
+            meta.update({"source": "none", "error": msg})
+            return None
 
     async def _finish(self, analysis_id: str, state: str, error: str | None,
                       ctx: PipelineContext, started: float) -> None:
@@ -1900,8 +2363,7 @@ async def persist_pipeline(ctx: PipelineContext, claims: list[ClaimDraft],
                         claim_id=row_id, type=e.type.value, title=e.title, summary=e.summary,
                         source_ref=e.source_ref, reliability=e.reliability.value,
                         direction=e.direction,
-                        confidence_contribution=round(e.reliability.weight * (1.0 if e.type in
-                            (EvidenceType.SOURCE_CODE, EvidenceType.TEST) else 0.7), 4),
+                        confidence_contribution=evidence_contribution(e),
                         provenance=e.provenance, content_hash=e.content_hash))
         await session.commit()
 
@@ -1920,7 +2382,9 @@ def build_markdown(job: AnalysisJob, verdicts: list[ClaimVerdict],
         f"- Confidence: {ctx.synthesis.get('overall_confidence')} "
         f"(score {ctx.synthesis.get('overall_confidence_score')})",
         f"- Scope: {ctx.repository}", f"- Generated at: {datetime.now(UTC).isoformat()}",
-        f"- Bend engine: {ctx.bend.engine_used}", "",
+        f"- Bend engine: {ctx.bend.engine_used}",
+        f"- Snapshot: {ctx.snapshot.get('source', 'none')}"
+        + (f" @ {str(ctx.snapshot.get('commit'))[:12]}" if ctx.snapshot.get("commit") else ""), "",
         "### Claim Findings", "",
         "| Claim | Status | Confidence | Evidence |", "|---|---|---|---|",
     ]
@@ -1993,8 +2457,10 @@ class TriageAssistant:
             return {"job": job, "assessment": assessment, "claims": claims,
                     "evidence": evidence}
 
-    async def chat(self, analysis_id: str, question: str) -> dict:
+    async def chat(self, analysis_id: str, question: str, report: dict | None = None) -> dict:
         ctx = await self._context_for(analysis_id)
+        if not ctx and report:
+            ctx = self._context_from_bundle(report)
         if not ctx:
             return {"answer": "Unknown analysis id.", "citations": [], "grounded": False}
         findings = scan_injection(question)
@@ -2006,6 +2472,35 @@ class TriageAssistant:
                 answer = llm
         return {"answer": answer, "citations": citations,
                 "grounded": True, "injection_findings": findings}
+
+    @staticmethod
+    def _context_from_bundle(b: dict) -> dict:
+        """Rebuild a read-only context from a result bundle the client holds.
+        Only strings are taken, length-capped; nothing here is executed."""
+        from types import SimpleNamespace as NS
+
+        def txt(v: Any, n: int = 400) -> str:
+            return str(v)[:n] if v is not None else ""
+
+        claims, evidence = [], []
+        for c in (b.get("claims") or [])[:20]:
+            if not isinstance(c, dict):
+                continue
+            cid = txt(c.get("claim_id"), 64)
+            claims.append(NS(id=cid, statement=txt(c.get("statement")),
+                             status=txt(c.get("status"), 40), confidence_band=txt(c.get("confidence_band"), 10)))
+            for e in (c.get("evidence") or [])[:15]:
+                if isinstance(e, dict):
+                    evidence.append(NS(claim_id=cid, type=txt(e.get("type"), 30),
+                                       reliability=txt(e.get("reliability"), 12),
+                                       title=txt(e.get("title"), 200), source_ref=txt(e.get("source_ref"), 200)))
+        if not claims:
+            return {}
+        missing = [txt(m, 200) for m in (b.get("missing_evidence") or [])[:8]]
+        assessment = NS(overall_status=txt(b.get("overall_status"), 40),
+                        overall_confidence=txt(b.get("overall_confidence"), 10),
+                        missing_evidence=missing)
+        return {"job": None, "assessment": assessment, "claims": claims, "evidence": evidence}
 
     def _grounded_facts(self, ctx: dict) -> list[str]:
         lines = []
@@ -2099,28 +2594,36 @@ class AnswerOut(BaseModel):
 
 
 class FeedbackIn(BaseModel):
-    action: str
-    author: str = ""
+    action: str = Field(max_length=40)
+    author: str = Field(default="", max_length=120)
     payload: dict = Field(default_factory=dict)
 
 
 class ChatIn(BaseModel):
-    analysis_id: str
-    question: str
+    analysis_id: str = Field(max_length=64)
+    question: str = Field(min_length=1, max_length=2000)
+    # Serverless fallback: when the analysis lives on another instance, the
+    # client may send back the report it received; answers stay extractive.
+    report: dict | None = None
 
 
 class AnalyzeIn(BaseModel):
-    repository: str
-    title: str
-    body: str = ""
-    subject_type: str = "issue"
-    subject_number: int | None = None
-    reported_version: str | None = None
+    repository: str = Field(default="", max_length=140)
+    url: str | None = Field(default=None, max_length=300)  # github.com issue/PR/repo URL
+    title: str = Field(default="", max_length=300)
+    body: str = Field(default="", max_length=60_000)
+    subject_type: str = Field(default="issue", pattern=r"^(issue|pull_request)$")
+    subject_number: int | None = Field(default=None, ge=1, le=999_999_999)
+    reported_version: str | None = Field(default=None, max_length=80)
 
 
 # ============================================================================
 # 12. FASTAPI APP — webhooks, API, middleware, metrics.
 # ============================================================================
+
+
+# CSP for the web UI (also set by vercel.json when the page is served statically).
+PAGE_CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
 
 def sse_event(payload: dict) -> str:
@@ -2144,15 +2647,35 @@ class RateLimiter:
         return True
 
 
+async def ensure_schema(app: FastAPI) -> None:
+    """Create tables once per process. Called from lifespan and lazily from
+    middleware, because some serverless ASGI hosts skip lifespan events."""
+    if getattr(app.state, "schema_ready", False):
+        return
+    async with app.state.schema_lock:
+        if app.state.schema_ready:
+            return
+        async with app.state.engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        app.state.schema_ready = True
+
+
+def client_key(request: Request, settings: Settings) -> str:
+    """Client address for rate limiting. Proxy headers are only trusted on a
+    known proxy platform (Vercel sets them itself); elsewhere they are
+    client-controlled and would let anyone dodge the limiter."""
+    if settings.SERVERLESS:
+        fwd = request.headers.get("x-real-ip") or request.headers.get("x-forwarded-for", "")
+        if fwd:
+            return fwd.split(",")[0].strip()[:64]
+    return request.client.host if request.client else "anon"
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Schema creation for fresh databases (idempotent). All other state is
-    # built synchronously in create_app so test transports work too.
-    engine: AsyncEngine = app.state.engine
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    await ensure_schema(app)
     yield
-    await engine.dispose()
+    await app.state.engine.dispose()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -2168,6 +2691,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.assistant = TriageAssistant(s, app.state.sessions, app.state.gateway)
     app.state.assistant.run_uagent_in_background()
     app.state.limiter = RateLimiter(s.RATE_LIMIT_PER_MINUTE)
+    app.state.analysis_limiter = RateLimiter(s.ANALYSIS_RATE_PER_MINUTE)
+    app.state.schema_ready = False
+    app.state.schema_lock = asyncio.Lock()
     Path(s.WORKSPACE_DIR).mkdir(parents=True, exist_ok=True)
     ensure_kernels(s.WORKSPACE_DIR)  # Bend kernels materialized at startup
 
@@ -2175,22 +2701,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def _guards(request: Request, call_next):
-        rid = request.headers.get("X-Request-ID", new_id()[:18])
+        rid = request.headers.get("X-Request-ID", "")
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", rid):
+            rid = new_id()[:18]
         s: Settings = request.app.state.settings
         length_hdr = request.headers.get("content-length", "0")
         if length_hdr.isdigit() and int(length_hdr) > s.MAX_REQUEST_BYTES:
             return JSONResponse({"error": {"code": "payload_too_large",
                                            "message": "request body exceeds limit"}},
                                 status_code=413)
-        if not request.app.state.limiter.allow(request.client.host if request.client else "anon"):
+        if not request.app.state.limiter.allow(client_key(request, s)):
             return JSONResponse({"error": {"code": "rate_limited",
                                            "message": "too many requests"}}, status_code=429)
+        await ensure_schema(request.app)
         response = await call_next(request)
         response.headers["X-Request-ID"] = rid
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Content-Security-Policy"] = "default-src 'none'"
+        if request.url.path == "/" and response.headers.get("content-type", "").startswith("text/html"):
+            response.headers["Content-Security-Policy"] = PAGE_CSP
+        elif request.url.path in ("/docs", "/redoc"):
+            # Swagger UI loads its bundle from jsDelivr; everything else is JSON.
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                "img-src 'self' data: https://fastapi.tiangolo.com; connect-src 'self'")
+        else:
+            response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
         return response
 
     def require_admin(authorization: str = Header(default="")) -> None:
@@ -2211,8 +2749,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"status": "ok", "time": datetime.now(UTC).isoformat()}
 
     @app.get("/", include_in_schema=False)
-    async def landing() -> dict:
-        """Landing catalog so frontend developers orient in one request."""
+    async def landing():
+        """Serves the web UI (index.html next to this file) when present,
+        otherwise a JSON catalog so API users orient in one request."""
+        page = Path(__file__).resolve().parent / "index.html"
+        if page.is_file():
+            return HTMLResponse(page.read_text(encoding="utf-8"))
         return {
             "service": "Evidence-Based Issue & PR Triage (all-in-one)",
             "docs": "/docs", "openapi": "/openapi.json",
@@ -2391,30 +2933,138 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # -- analyses API ------------------------------------------------------------
 
-    @app.post("/api/v1/analyses", status_code=202)
-    async def create_analysis(payload: AnalyzeIn, request: Request,
-                              _: None = Depends(require_admin)) -> dict:
+    async def _create_job(payload: AnalyzeIn, request: Request) -> str:
+        """Validate input, pull the issue/PR text from GitHub when only a
+        number or URL is given, and store a queued job."""
         s: Settings = request.app.state.settings
-        if not re.fullmatch(r"[\w.-]+/[\w.-]+", payload.repository):
+        if not request.app.state.analysis_limiter.allow(client_key(request, s)):
+            raise HTTPException(status_code=429, detail="analysis rate limit reached; wait a minute")
+        repository, number = payload.repository.strip(), payload.subject_number
+        if payload.url:
+            parsed = parse_github_url(payload.url)
+            if parsed is None:
+                raise HTTPException(status_code=422,
+                                    detail="url must be a github.com repository, issue or pull request link")
+            repository, number = parsed[0], parsed[1] or number
+        if not REPO_RE.fullmatch(repository) or ".." in repository:
             raise HTTPException(status_code=422, detail="repository must be owner/name")
+        title, body, subject_type = payload.title.strip(), payload.body, payload.subject_type
+        if number and not (title and body) and s.GITHUB_FETCH:
+            try:
+                subj = await GitHubSource(s).subject(repository, number)
+            except GitHubError as exc:
+                raise HTTPException(status_code=422, detail=f"GitHub #{number}: {exc}") from exc
+            except httpx.HTTPError as exc:
+                raise HTTPException(status_code=502, detail="could not reach GitHub") from exc
+            title = title or subj["title"]
+            body = body or subj["body"]
+            subject_type = subj["subject_type"]
+        if not title and not body.strip():
+            raise HTTPException(status_code=422,
+                                detail="give an issue/PR number or URL, or paste a title and body")
         analysis_id = new_id()
         async with request.app.state.sessions() as session:
             repo = (await session.execute(select(RepositoryRow).where(
-                RepositoryRow.full_name == payload.repository))).scalars().first()
+                RepositoryRow.full_name == repository))).scalars().first()
             if repo is None:
-                repo = RepositoryRow(id=new_id(), full_name=payload.repository,
+                repo = RepositoryRow(id=new_id(), full_name=repository,
                                      local_path=s.LOCAL_REPO_PATH or None)
                 session.add(repo)
             session.add(AnalysisJob(
-                id=analysis_id, repository_id=repo.id, subject_type=payload.subject_type,
-                subject_number=payload.subject_number, title=payload.title[:300],
-                body=payload.body, reported_version=payload.reported_version, state="queued"))
+                id=analysis_id, repository_id=repo.id, subject_type=subject_type,
+                subject_number=number, title=(title or body.strip().splitlines()[0])[:300],
+                body=body, reported_version=payload.reported_version, state="queued",
+                created_reason="api"))
             await session.commit()
+        return analysis_id
+
+    async def _bundle(request: Request, analysis_id: str) -> dict:
+        """Everything a client needs to render a finished analysis at once."""
+        async with request.app.state.sessions() as session:
+            job = await session.get(AnalysisJob, analysis_id)
+            if job is None:
+                raise HTTPException(status_code=404, detail="not found")
+            repo = await session.get(RepositoryRow, job.repository_id)
+            a = (await session.execute(
+                select(AssessmentRow).where(AssessmentRow.analysis_id == analysis_id)
+                .order_by(AssessmentRow.revision.desc()))).scalars().first()
+            claims = (await session.execute(
+                select(ClaimRow).where(ClaimRow.analysis_id == analysis_id)
+                .order_by(ClaimRow.ordinal))).scalars().all()
+            evidence = (await session.execute(
+                select(EvidenceRow).where(EvidenceRow.analysis_id == analysis_id))).scalars().all()
+            runs = (await session.execute(
+                select(AgentRunRow).where(AgentRunRow.analysis_id == analysis_id)
+                .order_by(AgentRunRow.id))).scalars().all()
+        ev_by_claim: dict[str, list[dict]] = defaultdict(list)
+        for e in evidence:
+            ev_by_claim[e.claim_id].append({
+                "evidence_id": e.id, "type": e.type, "title": e.title, "summary": e.summary,
+                "source_ref": e.source_ref, "reliability": e.reliability,
+                "direction": e.direction, "provenance": e.provenance})
+        report = a.report_json if a is not None else {}
+        return {
+            "analysis_id": job.id, "state": job.state, "error": job.error,
+            "repository": repo.full_name if repo else None,
+            "subject_type": job.subject_type, "subject_number": job.subject_number,
+            "title": job.title, "body": job.body[:4000], "stages": job.stage_results,
+            "overall_status": a.overall_status if a else None,
+            "overall_confidence": a.overall_confidence if a else None,
+            "overall_confidence_score": a.overall_confidence_score if a else None,
+            "security_escalation": a.security_escalation if a else False,
+            "suggested_labels": a.suggested_labels if a else [],
+            "missing_evidence": a.missing_evidence if a else [],
+            "limitations": a.limitations if a else [],
+            "snapshot": report.get("snapshot", {}),
+            "bend_engine": report.get("bend_engine"),
+            "claims": [{"claim_id": c.id, "ordinal": c.ordinal, "kind": c.kind,
+                        "statement": c.statement, "status": c.status,
+                        "confidence_score": c.confidence_score,
+                        "confidence_band": c.confidence_band, "file_path": c.file_path,
+                        "missing_evidence": c.missing_evidence,
+                        "recommended_action": c.recommended_action,
+                        "evidence": ev_by_claim.get(c.id, [])} for c in claims],
+            "trace": [{"agent": r.agent_name, "stage": r.stage, "mode": r.mode,
+                       "status": r.status, "latency_ms": r.latency_ms,
+                       "injection_findings": r.injection_findings} for r in runs],
+            "report_markdown": a.summary_md if a else "",
+            "report": report,
+        }
+
+    @app.post("/api/v1/analyses", status_code=202)
+    async def create_analysis(payload: AnalyzeIn, request: Request, wait: bool = False,
+                              _: None = Depends(require_admin)) -> dict:
+        """Start a triage. On serverless hosts (or with ?wait=true) the
+        pipeline runs inside the request and the full result is returned."""
+        analysis_id = await _create_job(payload, request)
+        if wait or request.app.state.settings.SYNC_ANALYSES:
+            await request.app.state.orchestrator.run(analysis_id)
+            return {"analysis_id": analysis_id, "accepted": True, "result": await _bundle(request, analysis_id)}
         asyncio.get_running_loop().create_task(_run_analysis(request.app, analysis_id))
         return {"analysis_id": analysis_id, "accepted": True}
 
+    @app.post("/api/v1/triage")
+    async def triage_now(payload: AnalyzeIn, request: Request,
+                         _: None = Depends(require_admin)) -> dict:
+        """One-shot triage: run all 11 phases now and return the full result."""
+        analysis_id = await _create_job(payload, request)
+        await request.app.state.orchestrator.run(analysis_id)
+        return await _bundle(request, analysis_id)
+
+    @app.get("/api/v1/analyses/{analysis_id}/bundle")
+    async def get_bundle(analysis_id: str, request: Request) -> dict:
+        return await _bundle(request, analysis_id)
+
     @app.get("/api/v1/analyses")
-    async def list_analyses(request: Request) -> dict:
+    async def list_analyses(request: Request, authorization: str = Header(default="")) -> dict:
+        """Lists everyone's analyses, including pasted report text titles,
+        so on a public deployment it needs the admin token."""
+        st: Settings = request.app.state.settings
+        if st.ADMIN_API_TOKEN:
+            if not hmac_mod.compare_digest(request_token(authorization), st.ADMIN_API_TOKEN):
+                raise HTTPException(status_code=401, detail="admin token required")
+        elif st.SERVERLESS or st.production:
+            raise HTTPException(status_code=403, detail="listing analyses is disabled on public deployments")
         async with request.app.state.sessions() as session:
             rows = (await session.execute(
                 select(AnalysisJob).order_by(AnalysisJob.created_at.desc()).limit(50)
@@ -2560,7 +3210,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/assistant/chat")
     async def assistant_chat(payload: ChatIn, request: Request) -> dict:
-        return await request.app.state.assistant.chat(payload.analysis_id, payload.question)
+        return await request.app.state.assistant.chat(payload.analysis_id, payload.question,
+                                                      payload.report)
 
     # -- CORS: added LAST so it is the outermost middleware — preflight OPTIONS
     #    never reaches the rate limiter, and 4xx error responses still carry
@@ -2774,7 +3425,8 @@ try:
 except Exception as _exc:  # misconfigured host env (e.g. unparsable DATABASE_URL)
     log.warning("module-level app creation failed (%s); falling back to local sqlite",
                 type(_exc).__name__)
-    _fallback = {**os.environ, "DATABASE_URL": "sqlite+aiosqlite:///./triage.db"}
+    _fallback = {**os.environ, "DATABASE_URL": "sqlite+aiosqlite:///"
+                 + ("/tmp" if os.environ.get("VERCEL") else ".") + "/triage.db"}
     app = create_app(Settings(_fallback))
 
 
@@ -2785,7 +3437,8 @@ if __name__ == "__main__":
     _written = materialize_docs()
     if _written:
         log.info("first-run setup: created %s", ", ".join(_written))
-    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8080")))
+    # Loopback by default; set HOST=0.0.0.0 inside a container.
+    uvicorn.run(app, host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", "8080")))
 
 
 # ============================================================================

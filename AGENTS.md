@@ -10,13 +10,18 @@ frontend-ready REST + SSE API. **Do not split or restructure the single file.**
 ```bash
 python triage_backend_ONE_FILE.py    # http://127.0.0.1:8080  (docs at /docs)
 ```
-No API keys are needed — without keys everything runs deterministic/offline
-(heuristic agents, Python Bend fallback, SQLite).
+No API keys are needed: without them the agents use heuristics, Bend falls back
+to Python, and SQLite stores results. The pipeline downloads a read-only snapshot
+of the target GitHub repository (`GitHubSource`); set `GITHUB_FETCH=false` or
+`LOCAL_REPO_PATH` to work offline. The web UI is `index.html`, served at `/`.
+Deployed on Vercel via `api/index.py` + `vercel.json` (serverless mode: `/tmp`
+storage, analyses run inside the request).
 
 ## API contract (frontend integration)
 - Machine-readable OpenAPI: `http://localhost:8080/openapi.json` — generate typed
   clients from this, do not invent endpoints.
 - Key endpoints:
+  - `POST /api/v1/triage` -> full result in one request (what the web UI uses)
   - `POST /api/v1/analyses` -> 202 `{"analysis_id"}` (start triage)
   - `GET /api/v1/analyses/{id}` · `/claims` · `/report` · `/trace`
   - `GET /api/v1/analyses/{id}/events` — SSE progress (`agent.run`, `workflow.done`)

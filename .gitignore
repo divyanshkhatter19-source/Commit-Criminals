@@ -1,6 +1,11 @@
 .env
 __pycache__/
 *.pyc
-triage.db-shm
-triage.db-wal
+*.db
+*.db-shm
+*.db-wal
+.triage_workspace/snapshots/
+.triage_workspace/*.json
 .DS_Store
+.vercel
+ANTIGRAVITY_README.md
